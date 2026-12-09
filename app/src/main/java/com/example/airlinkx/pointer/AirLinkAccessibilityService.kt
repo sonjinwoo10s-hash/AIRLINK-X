@@ -54,4 +54,12 @@ class AirLinkAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
+
+    fun lockDeviceIfSupported(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        } else {
+            false
+        }
+    }
 }

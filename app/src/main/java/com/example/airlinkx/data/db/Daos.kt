@@ -102,3 +102,16 @@ interface ScreenshotRecordDao {
     @Query("DELETE FROM screenshot_records WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface VoiceCommandDao {
+    @Query("SELECT * FROM voice_commands ORDER BY timestampMs DESC LIMIT 200")
+    fun observeVoiceCommands(): Flow<List<VoiceCommandEntity>>
+
+    @Insert
+    suspend fun insert(entry: VoiceCommandEntity): Long
+
+    @Query("DELETE FROM voice_commands")
+    suspend fun clearAll()
+}
+

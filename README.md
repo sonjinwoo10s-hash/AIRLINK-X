@@ -7,6 +7,8 @@ AIRLINK X is a Kotlin & Jetpack Compose Android application engineered for table
 3. **AIR SCREEN**: Transparent `MediaProjection` screenshot capture & foreground-service screen recording (`foregroundServiceType="mediaProjection"`), plus crop, 90° rotate, freehand annotation, MediaStore gallery save, and FileProvider share.
 4. **AIR POINTER**: Smoothed virtual cursor inside AIRLINK X with pinch-to-click, drag-and-drop, calibration, and optional user-activated `AccessibilityService` for external scroll/tap where Android permits.
 5. **AIR TRANSFER & AIR CONNECT**: Streaming 256 KB chunked transfer, AES-256-GCM encrypted LAN TCP frames, SHA-256 verification before completion, resumable interrupted transfers, NSD LAN discovery, ZXing QR pairing, Wi-Fi Direct, Bluetooth fallback, and an embedded **Universal Browser Receiver** HTTP server (`BrowserReceiverServer`) + optional Node.js companion server (`/companion-server/`).
+6. **LINO AI VOICE ASSISTANT (`"LINO"` / `"لينو"`)**: Opt-in bilingual Arabic (MSA + Egyptian/Gulf/Levantine dialects) and English voice assistant unified with Air Control & gestures—featuring a low-power `AudioRecord` RMS VAD + foreground `microphone` service, persistent notification controls (`Talk` / `Pause` / `Resume` / `Stop`), `TextToSpeech` replies, conversational follow-up context, sensitive-action confirmation, battery optimization guidance, and honest OS-verified controls (Wi-Fi Settings Panel on Android 10+, Accessibility-gated lock screen, and Room voice history).
+
 
 ## Build Instructions (Tablet-Only / Termux / Gradle CLI)
 

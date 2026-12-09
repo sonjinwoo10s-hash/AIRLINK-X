@@ -67,6 +67,7 @@ import com.example.airlinkx.core.domain.UserPreferencesState
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.data.db.ActionLogEntity
 import com.example.airlinkx.data.db.GestureProfileEntity
+import com.example.airlinkx.data.db.VoiceCommandEntity
 import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.SectionHeader
 import com.example.airlinkx.ui.components.StatusPill
@@ -82,7 +83,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun HistoryScreen(
     transfers: List<TransferItem>,
-    actionLogs: List<ActionLogEntity>
+    actionLogs: List<ActionLogEntity>,
+    voiceCommands: List<VoiceCommandEntity> = emptyList()
 ) {
     val s = LocalAppStrings.current
     var tab by remember { mutableIntStateOf(0) }
@@ -106,43 +108,74 @@ fun HistoryScreen(
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Transfers (${transfers.size})") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Air Actions (${actionLogs.size})") })
+                Tab(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    text = { Text("${s.linoVoiceHistoryTab} (${voiceCommands.size})") },
+                    modifier = Modifier.testTag("history_lino_tab")
+                )
             }
 
-            if (tab == 0) {
-                val filtered = transfers.filter {
-                    search.isBlank() || it.fileName.contains(search, true) || it.peerName.contains(search, true)
-                }
-                if (filtered.isEmpty()) {
-                    GlassCard { Text(s.noItemsYet) }
-                } else {
-                    filtered.forEach { t ->
-                        GlassCard {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(t.fileName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                StatusPill(
-                                    label = s.transferStatusLabel(t.status),
-                                    active = t.status == TransferStatus.COMPLETED,
-                                    activeColor = Emerald400
-                                )
+            when (tab) {
+                0 -> {
+                    val filtered = transfers.filter {
+                        search.isBlank() || it.fileName.contains(search, true) || it.peerName.contains(search, true)
+                    }
+                    if (filtered.isEmpty()) {
+                        GlassCard { Text(s.noItemsYet) }
+                    } else {
+                        filtered.forEach { t ->
+                            GlassCard {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(t.fileName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    StatusPill(
+                                        label = s.transferStatusLabel(t.status),
+                                        active = t.status == TransferStatus.COMPLETED,
+                                        activeColor = Emerald400
+                                    )
+                                }
+                                Text("${t.peerName} • ${formatBytes(t.sizeBytes)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text("${t.peerName} • ${formatBytes(t.sizeBytes)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-            } else {
-                val filtered = actionLogs.filter {
-                    search.isBlank() || it.gesture.contains(search, true) || it.action.contains(search, true)
-                }
-                if (filtered.isEmpty()) {
-                    GlassCard { Text(s.noItemsYet) }
-                } else {
-                    filtered.forEach { log ->
-                        GlassCard {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${log.gesture} → ${log.action}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                StatusPill(label = if (log.succeeded) "OK" else "Failed", active = log.succeeded)
+                1 -> {
+                    val filtered = actionLogs.filter {
+                        search.isBlank() || it.gesture.contains(search, true) || it.action.contains(search, true)
+                    }
+                    if (filtered.isEmpty()) {
+                        GlassCard { Text(s.noItemsYet) }
+                    } else {
+                        filtered.forEach { log ->
+                            GlassCard {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${log.gesture} → ${log.action}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    StatusPill(label = if (log.succeeded) "OK" else "Failed", active = log.succeeded)
+                                }
+                                Text("${log.profileName} • ${log.detail}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text("${log.profileName} • ${log.detail}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                else -> {
+                    val filtered = voiceCommands.filter {
+                        search.isBlank() || it.transcript.contains(search, true) || it.intent.contains(search, true)
+                    }
+                    if (filtered.isEmpty()) {
+                        GlassCard { Text(s.noItemsYet) }
+                    } else {
+                        filtered.forEach { cmd ->
+                            GlassCard {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("\"${cmd.transcript}\" → ${cmd.intent}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    StatusPill(label = if (cmd.succeeded) "OK" else "Info", active = cmd.succeeded)
+                                }
+                                Text(
+                                    "${cmd.source} • ${cmd.languageCode.uppercase()} (${(cmd.confidence * 100).toInt()}%) • ${cmd.resultMessage}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -284,10 +317,17 @@ fun SettingsScreen(
     onSetPointerSpeed: (Float) -> Unit,
     onSetDiagnosticOverlay: (Boolean) -> Unit,
     onSetShowAirPointer: (Boolean) -> Unit,
-    onSetAutoAcceptTrusted: (Boolean) -> Unit
+    onSetAutoAcceptTrusted: (Boolean) -> Unit,
+    onSetLinoBackgroundEnabled: (Boolean) -> Unit = {},
+    onSetLinoWakeWord: (String) -> Unit = {},
+    onSetLinoTtsEnabled: (Boolean) -> Unit = {},
+    onSetLinoConfirmSensitive: (Boolean) -> Unit = {},
+    onSetLinoResumeOnBoot: (Boolean) -> Unit = {},
+    onSetLinoConfidenceThreshold: (Float) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
+    var wakeWordDraft by remember(prefs.linoWakeWord) { mutableStateOf(prefs.linoWakeWord) }
 
     Column(
         modifier = Modifier
@@ -364,6 +404,47 @@ fun SettingsScreen(
                         Text(s.openSettings)
                     }
                 }
+            }
+
+            // LINO Voice Assistant Configuration
+            GlassCard(accentBorder = true) {
+                Text(s.linoTitle, style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = wakeWordDraft,
+                        onValueChange = { wakeWordDraft = it },
+                        label = { Text("${s.linoWakeWordLabel} (LINO / لينو / Custom)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("settings_wake_word_input")
+                    )
+                    Button(
+                        onClick = { onSetLinoWakeWord(wakeWordDraft) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                        modifier = Modifier.testTag("settings_wake_word_save")
+                    ) {
+                        Text(s.save, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                SettingSwitchRow(s.linoBackgroundListening, prefs.linoBackgroundEnabled, onSetLinoBackgroundEnabled)
+                SettingSwitchRow(s.linoTtsReplies, prefs.linoTtsEnabled, onSetLinoTtsEnabled)
+                SettingSwitchRow(s.linoConfirmSensitive, prefs.linoConfirmSensitive, onSetLinoConfirmSensitive)
+                SettingSwitchRow(s.linoResumeOnBoot, prefs.linoResumeOnBoot, onSetLinoResumeOnBoot)
+
+                Spacer(Modifier.height(6.dp))
+                Text("${s.linoConfidenceLabel}: ${(prefs.linoConfidenceThreshold * 100).toInt()}%")
+                Slider(
+                    value = prefs.linoConfidenceThreshold,
+                    onValueChange = onSetLinoConfidenceThreshold,
+                    valueRange = 0.35f..0.85f
+                )
             }
         }
     }

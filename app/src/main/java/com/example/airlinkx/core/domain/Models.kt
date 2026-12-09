@@ -361,5 +361,114 @@ data class UserPreferencesState(
     val showAirPointer: Boolean = true,
     val autoAcceptTrustedDevices: Boolean = false,
     val lowPowerFpsCap: Int = 12,
-    val performanceFpsCap: Int = 30
+    val performanceFpsCap: Int = 30,
+    val linoBackgroundEnabled: Boolean = false,
+    val linoPaused: Boolean = false,
+    val linoWakeWord: String = "LINO",
+    val linoTtsEnabled: Boolean = true,
+    val linoConfirmSensitive: Boolean = true,
+    val linoResumeOnBoot: Boolean = false,
+    val linoConfidenceThreshold: Float = 0.55f
 )
+
+@Serializable
+enum class LinoState {
+    STANDBY,
+    WAKE_LISTENING,
+    COMMAND_LISTENING,
+    PROCESSING,
+    SPEAKING,
+    AWAITING_CONFIRMATION,
+    PAUSED,
+    ERROR
+}
+
+@Serializable
+enum class LinoIntentType {
+    UNKNOWN,
+    WAKE_ONLY,
+    WIFI_ON,
+    WIFI_OFF,
+    TAKE_SCREENSHOT,
+    SEND_TO_DEVICE,
+    VOLUME_UP,
+    VOLUME_DOWN,
+    OPEN_CAMERA,
+    OPEN_APP,
+    MEDIA_PLAY,
+    MEDIA_PAUSE,
+    MEDIA_NEXT,
+    MEDIA_PREVIOUS,
+    START_FILE_TRANSFER,
+    SCROLL_DOWN,
+    SCROLL_UP,
+    NAVIGATE_BACK,
+    LOCK_DEVICE,
+    STOP_LISTENING,
+    PAUSE_LISTENING,
+    RESUME_LISTENING,
+    REPEAT_LAST,
+    CONFIRM_YES,
+    CONFIRM_NO
+}
+
+@Serializable
+data class LinoCommandInterpretation(
+    val rawTranscript: String,
+    val normalizedText: String,
+    val intent: LinoIntentType,
+    val confidence: Float,
+    val targetParameter: String = "",
+    val languageCode: String = "en",
+    val requiresConfirmation: Boolean = false,
+    val needsClarification: Boolean = false,
+    val clarificationQuestionEn: String = "",
+    val clarificationQuestionAr: String = "",
+    val isFollowUp: Boolean = false
+)
+
+@Serializable
+data class LinoPendingConfirmation(
+    val interpretation: LinoCommandInterpretation,
+    val promptEn: String,
+    val promptAr: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class ConversationContext(
+    val lastIntent: LinoIntentType = LinoIntentType.UNKNOWN,
+    val lastTargetParameter: String = "",
+    val lastLanguageCode: String = "en",
+    val awaitingFollowUpUntilMs: Long = 0L,
+    val lastSpokenSummary: String = ""
+)
+
+@Serializable
+data class LinoActionOutcome(
+    val succeeded: Boolean,
+    val osConfirmed: Boolean,
+    val userMessageEn: String,
+    val userMessageAr: String,
+    val requiresSystemSettingsFallback: Boolean = false
+)
+
+@Serializable
+data class LinoUiState(
+    val state: LinoState = LinoState.STANDBY,
+    val wakeWord: String = "LINO",
+    val backgroundEnabled: Boolean = false,
+    val isPaused: Boolean = false,
+    val micPermissionGranted: Boolean = false,
+    val micInUseByOtherApp: Boolean = false,
+    val onDeviceRecognizerAvailable: Boolean = false,
+    val recognizerAvailable: Boolean = false,
+    val batteryOptimizationIgnored: Boolean = false,
+    val audioLevelRms: Float = 0f,
+    val lastTranscript: String = "",
+    val lastResponse: String = "",
+    val lastError: String? = null,
+    val pendingConfirmation: LinoPendingConfirmation? = null,
+    val context: ConversationContext = ConversationContext()
+)
+

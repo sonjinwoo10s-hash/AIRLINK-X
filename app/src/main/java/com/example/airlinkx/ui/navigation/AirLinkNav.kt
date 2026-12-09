@@ -164,6 +164,8 @@ fun AirLinkXRoot(
     val toastBanner by viewModel.toastBanner.collectAsStateWithLifecycle()
     val mediaDeckStatus by viewModel.mediaDeckStatus.collectAsStateWithLifecycle()
     val accessibilityEnabled by viewModel.accessibilityEnabled.collectAsStateWithLifecycle()
+    val linoState by viewModel.linoState.collectAsStateWithLifecycle()
+    val voiceCommands by viewModel.voiceCommands.collectAsStateWithLifecycle()
 
     val isArabic = prefs.language == AppLanguage.ARABIC
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
@@ -239,6 +241,12 @@ fun AirLinkXRoot(
                 }
                 navController.navigate(target) {
                     launchSingleTop = true
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                viewModel.linoNavigationRequests.collect { routeKey ->
+                    navigateRoute(routeKey)
                 }
             }
 
@@ -350,7 +358,10 @@ fun AirLinkXRoot(
                                         navController.navigate(AirRoute.Dashboard) {
                                             popUpTo(AirRoute.Permissions) { inclusive = true }
                                         }
-                                    }
+                                    },
+                                    linoBackgroundEnabled = prefs.linoBackgroundEnabled,
+                                    onToggleLinoBackground = viewModel::setLinoBackgroundEnabled,
+                                    onOpenBatterySettings = viewModel::openBatteryOptimizationSettings
                                 )
                             }
                             composable<AirRoute.Dashboard> {
@@ -370,7 +381,23 @@ fun AirLinkXRoot(
                                     onToggleLanguage = {
                                         val next = if (prefs.language == AppLanguage.ENGLISH) AppLanguage.ARABIC else AppLanguage.ENGLISH
                                         viewModel.setLanguage(next)
-                                    }
+                                    },
+                                    linoState = linoState,
+                                    recentVoiceCommands = voiceCommands,
+                                    onTalkToLino = viewModel::talkToLino,
+                                    onToggleLinoBackground = viewModel::setLinoBackgroundEnabled,
+                                    onPauseLino = viewModel::pauseLino,
+                                    onResumeLino = viewModel::resumeLino,
+                                    onDisableLino = viewModel::disableLino,
+                                    onSubmitLinoCommand = viewModel::submitLinoTextCommand,
+                                    onResolveLinoConfirm = viewModel::resolveLinoConfirmation,
+                                    onRefreshCapabilities = viewModel::refreshCapabilities,
+                                    onQuickVolume = viewModel::runQuickDeviceVolume,
+                                    onQuickMediaToggle = viewModel::runQuickMediaToggle,
+                                    onQuickWifiPanel = viewModel::runQuickWifiPanel,
+                                    onQuickCamera = viewModel::runQuickCamera,
+                                    onQuickLock = viewModel::runQuickLockDevice,
+                                    onQuickScreenshot = viewModel::triggerScreenshotRequest
                                 )
                             }
                             composable<AirRoute.Studio> {
@@ -490,7 +517,7 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.History> {
-                                HistoryScreen(transfers = transfers, actionLogs = actionLogs)
+                                HistoryScreen(transfers = transfers, actionLogs = actionLogs, voiceCommands = voiceCommands)
                             }
                             composable<AirRoute.Profiles> {
                                 ProfilesScreen(
@@ -515,7 +542,13 @@ fun AirLinkXRoot(
                                     onSetPointerSpeed = viewModel::setPointerSpeed,
                                     onSetDiagnosticOverlay = viewModel::setDiagnosticOverlay,
                                     onSetShowAirPointer = viewModel::setShowAirPointer,
-                                    onSetAutoAcceptTrusted = viewModel::setAutoAcceptTrusted
+                                    onSetAutoAcceptTrusted = viewModel::setAutoAcceptTrusted,
+                                    onSetLinoBackgroundEnabled = viewModel::setLinoBackgroundEnabled,
+                                    onSetLinoWakeWord = viewModel::setLinoWakeWord,
+                                    onSetLinoTtsEnabled = viewModel::setLinoTtsEnabled,
+                                    onSetLinoConfirmSensitive = viewModel::setLinoConfirmSensitive,
+                                    onSetLinoResumeOnBoot = viewModel::setLinoResumeOnBoot,
+                                    onSetLinoConfidenceThreshold = viewModel::setLinoConfidenceThreshold
                                 )
                             }
                             composable<AirRoute.Diagnostics> {

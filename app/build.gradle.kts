@@ -88,6 +88,13 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("COMPANION_PORT")
+  ignoreList.add("COMPANION_SERVER_URL")
+  ignoreList.add("CORS_ORIGIN")
+  ignoreList.add("MAX_ROOM_PEERS")
+  ignoreList.add("COMPANION_SHARED_SECRET")
+  ignoreList.add("TLS_KEY_PATH")
+  ignoreList.add("TLS_CERT_PATH")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

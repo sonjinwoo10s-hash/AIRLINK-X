@@ -1,11 +1,20 @@
 <resources>
     <string name="app_name">AirLink X</string>
-    <string name="accessibility_service_label">تحكم AirLink X بالإيماءات</string>
-    <string name="accessibility_service_description">خدمة اختيارية لتنفيذ التمرير والنقر عبر إيماءات الهواء خارج التطبيق. لا تقرأ محتوى الشاشة أو كلمات المرور.</string>
-    <string name="channel_screen_capture">التقاط شاشة Air Screen</string>
-    <string name="channel_transfer">نقل الملفات Air Transfer</string>
-    <string name="notification_screen_title">التقاط الشاشة قيد التشغيل</string>
-    <string name="notification_screen_body">جلسة التقاط أو تسجيل الشاشة نشطة. اضغط إيقاف للإنهاء.</string>
+    <string name="accessibility_service_label">تحكم AirLink X الهوائي</string>
+    <string name="accessibility_service_description">خدمة اختيارية لتنفيذ التمرير والنقر وقفل الشاشة بطلب صريح من المستخدم. لا تقرأ النصوص أو كلمات المرور.</string>
+    <string name="channel_screen_capture">التقاط الشاشة الهوائي</string>
+    <string name="channel_transfer">النقل الهوائي</string>
+    <string name="notification_screen_title">التقاط الشاشة نشط</string>
+    <string name="notification_screen_body">تسجيل أو التقاط الشاشة قيد التشغيل. اضغط إيقاف للإنهاء.</string>
     <string name="notification_transfer_title">نقل ملفات AirLink X</string>
     <string name="action_stop">إيقاف</string>
+    <string name="channel_lino_voice">مساعد LINO الصوتي</string>
+    <string name="notification_lino_title">مساعد LINO الصوتي نشط</string>
+    <string name="notification_lino_listening">يستمع لكلمة التنبيه \"%1$s\" • معالجة محلية</string>
+    <string name="notification_lino_paused">تم إيقاف LINO مؤقتاً • الميكروفون محرر</string>
+    <string name="notification_lino_boot_title">اضغط لاستئناف مساعد LINO</string>
+    <string name="notification_lino_boot_body">يتطلب أندرويد نقرة منك لإعادة تفعيل الاستماع في الخلفية بعد إعادة تشغيل الجهاز.</string>
+    <string name="action_pause">إيقاف مؤقت</string>
+    <string name="action_resume">استئناف</string>
+    <string name="action_listen_now">تحدث</string>
 </resources>

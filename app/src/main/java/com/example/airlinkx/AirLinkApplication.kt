@@ -30,6 +30,7 @@ class AppContainer(val application: Application) {
     val pairedDeviceRepository = PairedDeviceRepository(database.pairedDeviceDao())
     val actionLogDao = database.actionLogDao()
     val screenshotDao = database.screenshotRecordDao()
+    val voiceCommandDao = database.voiceCommandDao()
 
     val capabilityInspector = DeviceCapabilityInspector(application)
     val modelManager = HandLandmarkerModelManager(application)
@@ -37,6 +38,15 @@ class AppContainer(val application: Application) {
     val conflictResolver = ActionConflictResolver()
     val actionDispatcher = AirActionDispatcher(application, actionLogDao)
     val pointerController = AirPointerController()
+
+    val linoAssistantController = com.example.airlinkx.voice.LinoAssistantController(
+        context = application,
+        prefsRepo = preferencesRepository,
+        voiceCommandDao = voiceCommandDao,
+        actionDispatcher = actionDispatcher,
+        conflictResolver = conflictResolver,
+        capabilityInspector = capabilityInspector
+    )
 
     val browserReceiverServer = BrowserReceiverServer(application)
     val wifiDirectManager = WifiDirectManager(application)

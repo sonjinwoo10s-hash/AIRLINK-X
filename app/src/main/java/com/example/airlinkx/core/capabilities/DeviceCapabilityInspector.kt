@@ -11,8 +11,10 @@ import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
 import android.provider.Settings
+import android.speech.SpeechRecognizer
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
@@ -254,12 +256,81 @@ class DeviceCapabilityInspector(private val context: Context) {
                 level = CapabilityLevel.UNAVAILABLE,
                 detailEn = "Huawei OS proprietary near-field air protocol is not exposed to third-party apps. AirLink X implements its own independent encrypted workflow.",
                 detailAr = "بروتوكول هواوي الاحتكاري مغلق على نظام التشغيل؛ يقدّم AirLink X تجربة مشابهة عبر بروتوكوله المشفر المستقل."
-            )
+            ),
+            buildVoiceCapabilityItem(),
+            buildBatteryOptimizationCapabilityItem()
+        )
+    }
+
+    private fun buildVoiceCapabilityItem(): CapabilityItem {
+        val micGranted = hasPermission(Manifest.permission.RECORD_AUDIO)
+        val hasMicHw = context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+        val recogAvail = isSpeechRecognitionAvailable()
+        val onDeviceAvail = isOnDeviceRecognitionAvailable()
+        val level = when {
+            !hasMicHw -> CapabilityLevel.UNAVAILABLE
+            micGranted && recogAvail -> CapabilityLevel.SUPPORTED
+            else -> CapabilityLevel.PARTIALLY_SUPPORTED
+        }
+        return CapabilityItem(
+            key = "lino_voice",
+            titleEn = "LINO Voice Assistant & On-Device Speech",
+            titleAr = "مساعد LINO الصوتي والتعرف المحلي على الكلام",
+            level = level,
+            detailEn = when {
+                !hasMicHw -> "No microphone hardware detected."
+                !micGranted -> "Microphone ready; awaiting RECORD_AUDIO consent. Typed commands remain available."
+                onDeviceAvail -> "Microphone granted + Android On-Device SpeechRecognizer available."
+                recogAvail -> "Microphone granted + System SpeechRecognizer available (on-device model depends on device engine)."
+                else -> "Microphone granted; SpeechRecognizer service unavailable so acoustic VAD + typed commands remain active."
+            },
+            detailAr = when {
+                !hasMicHw -> "لم يتم العثور على عتاد ميكروفون."
+                !micGranted -> "الميكروفون جاهز؛ بانتظار إذن التسجيل الصوتي. الأوامر المكتوبة متاحة دائماً."
+                onDeviceAvail -> "إذن الميكروفون ممنوح ومحرك التعرف المحلي على الكلام متاح على الجهاز."
+                recogAvail -> "إذن الميكروفون ممنوح وخدمة التعرف على الكلام بالنظام متاحة."
+                else -> "خدمة التعرف الصوتي بالنظام غير متوفرة؛ سيبقى الإدخال النصي وكشف الصوت الأساسي متاحين."
+            }
+        )
+    }
+
+    private fun buildBatteryOptimizationCapabilityItem(): CapabilityItem {
+        val ignored = isIgnoringBatteryOptimizations()
+        return CapabilityItem(
+            key = "battery_optimization",
+            titleEn = "LINO Background Power Reliability",
+            titleAr = "استقرار LINO في الخلفية والبطارية",
+            level = if (ignored) CapabilityLevel.SUPPORTED else CapabilityLevel.PARTIALLY_SUPPORTED,
+            detailEn = if (ignored) {
+                "Battery optimization is exempted; foreground microphone service can run reliably when enabled."
+            } else {
+                "App is battery-optimized by Android. For continuous wake listening, exclude AirLink X from battery optimization in Settings."
+            },
+            detailAr = if (ignored) {
+                "التطبيق مستثنى من تقييد البطارية؛ يمكن لخدمة الاستماع العمل باستقرار عند تفعيلها."
+            } else {
+                "النظام يقيّد البطارية حالياً. للاستماع المستمر يُنصح باستثناء التطبيق من تحسين البطارية."
+            }
         )
     }
 
     fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    fun isSpeechRecognitionAvailable(): Boolean =
+        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+
+    fun isOnDeviceRecognitionAvailable(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+        } else {
+            false
+        }
+
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
 
     fun isAccessibilityServiceEnabled(): Boolean {
         val enabled = Settings.Secure.getString(
@@ -327,6 +398,20 @@ class DeviceCapabilityInspector(private val context: Context) {
             status = FeatureHonestyStatus.NOT_SUPPORTED_BY_AVAILABLE_PLATFORM,
             summaryEn = "Huawei's closed OS protocol is unavailable to third-party apps; AirLink X uses its own open encrypted protocol between AirLink X or browsers.",
             summaryAr = "بروتوكول هواوي المغلق غير متاح للتطبيقات؛ يستخدم AirLink X بروتوكوله المستقل المشفر."
+        ),
+        FeatureStatusEntry(
+            featureNameEn = "LINO Bilingual Wake-Word & Command NLU (Arabic + English)",
+            featureNameAr = "محرك فهم الأوامر الصوتي ثنائي اللغة لـ LINO",
+            status = FeatureHonestyStatus.IMPLEMENTED_AND_TESTED,
+            summaryEn = "Local wake-word detection (LINO / لينو / custom), Arabic dialects/MSA & English command parsing, confidence, follow-ups, confirmations, and voice+gesture conflict resolution are unit-tested.",
+            summaryAr = "محرك كشف كلمة التنبيه وفهم اللهجات العربية والإنجليزية وسياق المحادثة والتأكيد وحل التعارض مع الإيماءات مختبر بالكامل."
+        ),
+        FeatureStatusEntry(
+            featureNameEn = "LINO Continuous Background Listening & Android System Controls",
+            featureNameAr = "الاستماع المستمر بالخلفية والتحكم بإعدادات النظام",
+            status = FeatureHonestyStatus.IMPLEMENTED_WITH_PLATFORM_LIMITATIONS,
+            summaryEn = "Uses visible foreground microphone service & documented Android APIs: on Android 10+, Wi-Fi opens official Settings Panel instead of silent toggle; device lock requires Accessibility opt-in; Android 15 restricts boot microphone FGS.",
+            summaryAr = "يستخدم خدمة أمامية مرئية وواجهات أندرويد الرسمية: في أندرويد ١٠+ يفتح لوحة Wi-Fi الرسمية؛ قفل الشاشة يتطلب خدمة الوصول؛ وإعادة التشغيل تتطلب نقرة إشعار في أندرويد ١٥."
         )
     )
 }

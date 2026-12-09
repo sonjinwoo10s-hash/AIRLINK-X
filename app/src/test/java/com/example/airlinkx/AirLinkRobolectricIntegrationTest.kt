@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.airlinkx.core.domain.AppLanguage
@@ -230,5 +231,122 @@ class AirLinkRobolectricIntegrationTest {
         val state = mgr.refreshStatus()
         assertThat(state).isEqualTo(com.example.airlinkx.vision.HandLandmarkerModelManager.ModelState.Missing)
         assertThat(mgr.loadModelByteBuffer()).isNull()
+    }
+
+    @Test
+    fun `room database voiceCommandDao stores and retrieves LINO voice transcripts`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, AirLinkDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        db = database
+
+        val dao = database.voiceCommandDao()
+        dao.insert(
+            com.example.airlinkx.data.db.VoiceCommandEntity(
+                transcript = "يا لينو خد لقطة شاشة",
+                normalizedCommand = "خد لقطه شاشه",
+                intent = "TAKE_SCREENSHOT",
+                source = "VOICE",
+                languageCode = "ar",
+                confidence = 0.95f,
+                succeeded = true,
+                resultMessage = "Opened screen capture"
+            )
+        )
+        val rows = dao.observeVoiceCommands().first()
+        assertThat(rows).hasSize(1)
+        assertThat(rows.first().intent).isEqualTo("TAKE_SCREENSHOT")
+        assertThat(rows.first().languageCode).isEqualTo("ar")
+    }
+
+    @Test
+    fun `LinoSystemController honestly reports Android 10+ Wi-Fi panel restriction and Accessibility lock requirement`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = com.example.airlinkx.voice.LinoSystemController(context)
+
+        // API 34 (Android 14) must not pretend direct Wi-Fi toggle succeeded silently
+        val wifiApi34 = controller.setWifiEnabled(enable = true, apiLevel = 34)
+        assertThat(wifiApi34.osConfirmed).isFalse()
+        assertThat(wifiApi34.userMessageEn).contains("Android 10+")
+
+        // Without AccessibilityService enabled, lockDevice must honestly report inability rather than faking
+        val lockRes = controller.lockDevice()
+        assertThat(lockRes.succeeded).isFalse()
+        assertThat(lockRes.osConfirmed).isFalse()
+        assertThat(lockRes.userMessageEn).contains("Accessibility Service")
+    }
+
+    @Test
+    fun `dashboard renders central LINO assistant card in Arabic RTL and handles text command confirmation`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val caps = com.example.airlinkx.core.capabilities.DeviceCapabilityInspector(context).inspect()
+        var approvedClicked = false
+        var submittedText = ""
+
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = true) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ARABIC)) {
+                    com.example.airlinkx.ui.screens.DashboardScreen(
+                        prefs = UserPreferencesState(language = AppLanguage.ARABIC),
+                        visionDiagnostics = com.example.airlinkx.core.domain.VisionDiagnostics(),
+                        modelState = com.example.airlinkx.vision.HandLandmarkerModelManager.ModelState.Missing,
+                        capabilities = caps,
+                        activeProfile = null,
+                        selectedPeer = null,
+                        transfers = emptyList(),
+                        actionLogs = emptyList(),
+                        browserServerRunning = false,
+                        onNavigate = {},
+                        onDownloadModel = {},
+                        onToggleLanguage = {},
+                        linoState = com.example.airlinkx.core.domain.LinoUiState(
+                            state = com.example.airlinkx.core.domain.LinoState.AWAITING_CONFIRMATION,
+                            pendingConfirmation = com.example.airlinkx.core.domain.LinoPendingConfirmation(
+                                interpretation = com.example.airlinkx.core.domain.LinoCommandInterpretation(
+                                    rawTranscript = "اقفل الواي فاي",
+                                    normalizedText = "اقفل الواي فاي",
+                                    intent = com.example.airlinkx.core.domain.LinoIntentType.WIFI_OFF,
+                                    confidence = 0.93f,
+                                    languageCode = "ar",
+                                    requiresConfirmation = true
+                                ),
+                                promptEn = "Confirm turning Wi-Fi off?",
+                                promptAr = "هل تؤكد إيقاف الواي فاي؟"
+                            )
+                        ),
+                        onSubmitLinoCommand = { submittedText = it },
+                        onResolveLinoConfirm = { approvedClicked = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dash_lino_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_lino_confirm_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_lino_confirm_yes").performScrollTo().performClick()
+        assertThat(approvedClicked).isTrue()
+    }
+
+    @Test
+    fun `permissions screen exposes mic permission, battery optimization, and listening master switch`() {
+        var masterToggled = false
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    com.example.airlinkx.ui.screens.PermissionsSetupScreen(
+                        onRefreshCapabilities = {},
+                        onContinueToDashboard = {},
+                        linoBackgroundEnabled = true,
+                        onToggleLinoBackground = { masterToggled = !it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("perm_mic_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("perm_battery_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("perm_listening_master_switch").performScrollTo().assertIsDisplayed().performClick()
+        assertThat(masterToggled).isTrue()
     }
 }

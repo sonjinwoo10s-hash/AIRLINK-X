@@ -142,6 +142,24 @@ class AirActionDispatcher(
         )
     }
 
+    suspend fun dispatchUnifiedVoiceCommand(
+        action: AirActionType,
+        command: WorkspaceCommand?,
+        detail: String,
+        succeeded: Boolean = true
+    ) {
+        val emitted = if (command != null) _commands.tryEmit(command) else true
+        actionLogDao.insert(
+            ActionLogEntity(
+                gesture = "VOICE_LINO",
+                action = action.name,
+                profileName = "LINO Voice",
+                detail = detail,
+                succeeded = succeeded && emitted
+            )
+        )
+    }
+
     private fun sendMediaKey(keyCode: Int, label: String): Boolean {
         val am = audioManager ?: return false
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))

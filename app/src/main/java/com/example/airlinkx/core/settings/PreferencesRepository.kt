@@ -34,6 +34,13 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_ACCEPT_TRUSTED = booleanPreferencesKey("auto_accept_trusted")
         val LOW_POWER_FPS_CAP = intPreferencesKey("low_power_fps_cap")
         val PERFORMANCE_FPS_CAP = intPreferencesKey("performance_fps_cap")
+        val LINO_BACKGROUND_ENABLED = booleanPreferencesKey("lino_background_enabled")
+        val LINO_PAUSED = booleanPreferencesKey("lino_paused")
+        val LINO_WAKE_WORD = stringPreferencesKey("lino_wake_word")
+        val LINO_TTS_ENABLED = booleanPreferencesKey("lino_tts_enabled")
+        val LINO_CONFIRM_SENSITIVE = booleanPreferencesKey("lino_confirm_sensitive")
+        val LINO_RESUME_ON_BOOT = booleanPreferencesKey("lino_resume_on_boot")
+        val LINO_CONFIDENCE_THRESHOLD = floatPreferencesKey("lino_confidence_threshold")
     }
 
     val preferencesFlow: Flow<UserPreferencesState> = context.airLinkDataStore.data.map { prefs ->
@@ -57,7 +64,14 @@ class PreferencesRepository(private val context: Context) {
             showAirPointer = prefs[Keys.SHOW_AIR_POINTER] ?: true,
             autoAcceptTrustedDevices = prefs[Keys.AUTO_ACCEPT_TRUSTED] ?: false,
             lowPowerFpsCap = prefs[Keys.LOW_POWER_FPS_CAP] ?: 12,
-            performanceFpsCap = prefs[Keys.PERFORMANCE_FPS_CAP] ?: 30
+            performanceFpsCap = prefs[Keys.PERFORMANCE_FPS_CAP] ?: 30,
+            linoBackgroundEnabled = prefs[Keys.LINO_BACKGROUND_ENABLED] ?: false,
+            linoPaused = prefs[Keys.LINO_PAUSED] ?: false,
+            linoWakeWord = prefs[Keys.LINO_WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "LINO",
+            linoTtsEnabled = prefs[Keys.LINO_TTS_ENABLED] ?: true,
+            linoConfirmSensitive = prefs[Keys.LINO_CONFIRM_SENSITIVE] ?: true,
+            linoResumeOnBoot = prefs[Keys.LINO_RESUME_ON_BOOT] ?: false,
+            linoConfidenceThreshold = prefs[Keys.LINO_CONFIDENCE_THRESHOLD] ?: 0.55f
         )
     }
 
@@ -103,5 +117,37 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAutoAcceptTrusted(enabled: Boolean) {
         context.airLinkDataStore.edit { it[Keys.AUTO_ACCEPT_TRUSTED] = enabled }
+    }
+
+    suspend fun setLinoBackgroundEnabled(enabled: Boolean) {
+        context.airLinkDataStore.edit {
+            it[Keys.LINO_BACKGROUND_ENABLED] = enabled
+            if (!enabled) it[Keys.LINO_PAUSED] = false
+        }
+    }
+
+    suspend fun setLinoPaused(paused: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.LINO_PAUSED] = paused }
+    }
+
+    suspend fun setLinoWakeWord(wakeWord: String) {
+        val sanitized = wakeWord.trim().take(24).ifBlank { "LINO" }
+        context.airLinkDataStore.edit { it[Keys.LINO_WAKE_WORD] = sanitized }
+    }
+
+    suspend fun setLinoTtsEnabled(enabled: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.LINO_TTS_ENABLED] = enabled }
+    }
+
+    suspend fun setLinoConfirmSensitive(enabled: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.LINO_CONFIRM_SENSITIVE] = enabled }
+    }
+
+    suspend fun setLinoResumeOnBoot(enabled: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.LINO_RESUME_ON_BOOT] = enabled }
+    }
+
+    suspend fun setLinoConfidenceThreshold(value: Float) {
+        context.airLinkDataStore.edit { it[Keys.LINO_CONFIDENCE_THRESHOLD] = value.coerceIn(0.35f, 0.85f) }
     }
 }

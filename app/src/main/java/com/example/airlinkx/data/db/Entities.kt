@@ -97,3 +97,18 @@ data class ScreenshotRecordEntity(
     val source: String = "MediaProjection",
     val timestampMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "voice_commands")
+data class VoiceCommandEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val transcript: String,
+    val normalizedCommand: String,
+    val intent: String,
+    val source: String = "VOICE",
+    val languageCode: String = "en",
+    val confidence: Float = 1.0f,
+    val succeeded: Boolean = true,
+    val resultMessage: String = "",
+    val timestampMs: Long = System.currentTimeMillis()
+)
+

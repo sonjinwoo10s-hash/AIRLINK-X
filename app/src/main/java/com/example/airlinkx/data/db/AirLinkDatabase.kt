@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.airlinkx.core.domain.AirActionType
 import com.example.airlinkx.core.domain.GestureProfileBundle
 import com.example.airlinkx.core.domain.GestureRuleConfig
@@ -17,9 +19,10 @@ import com.example.airlinkx.core.domain.ProfileType
         TransferRecordEntity::class,
         PairedDeviceEntity::class,
         ActionLogEntity::class,
-        ScreenshotRecordEntity::class
+        ScreenshotRecordEntity::class,
+        VoiceCommandEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AirLinkDatabase : RoomDatabase() {
@@ -28,10 +31,32 @@ abstract class AirLinkDatabase : RoomDatabase() {
     abstract fun pairedDeviceDao(): PairedDeviceDao
     abstract fun actionLogDao(): ActionLogDao
     abstract fun screenshotRecordDao(): ScreenshotRecordDao
+    abstract fun voiceCommandDao(): VoiceCommandDao
 
     companion object {
         @Volatile
         private var INSTANCE: AirLinkDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `voice_commands` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `transcript` TEXT NOT NULL,
+                        `normalizedCommand` TEXT NOT NULL,
+                        `intent` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `languageCode` TEXT NOT NULL,
+                        `confidence` REAL NOT NULL,
+                        `succeeded` INTEGER NOT NULL,
+                        `resultMessage` TEXT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): AirLinkDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -39,7 +64,7 @@ abstract class AirLinkDatabase : RoomDatabase() {
                     context.applicationContext,
                     AirLinkDatabase::class.java,
                     "airlinkx.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }

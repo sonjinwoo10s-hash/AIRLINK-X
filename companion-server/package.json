@@ -1,10 +1,14 @@
 {
   "name": "airlinkx-companion-server",
   "version": "1.0.0",
-  "description": "WebRTC signaling & HTTPS cross-network relay server for AIRLINK X Universal Browser Receiver",
-  "main": "server.js",
+  "description": "WebRTC signaling and HTTPS/WSS cross-network relay server for AIRLINK-X Universal Browser Receiver",
+  "main": "src/index.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node src/index.js",
+    "dev": "node src/index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
   },
   "dependencies": {
     "ws": "^8.18.0"

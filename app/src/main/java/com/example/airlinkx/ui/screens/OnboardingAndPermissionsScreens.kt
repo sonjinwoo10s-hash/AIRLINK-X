@@ -25,10 +25,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Screenshot
@@ -41,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -198,7 +201,10 @@ fun OnboardingScreen(
 @Composable
 fun PermissionsSetupScreen(
     onRefreshCapabilities: () -> Unit,
-    onContinueToDashboard: () -> Unit
+    onContinueToDashboard: () -> Unit,
+    linoBackgroundEnabled: Boolean = false,
+    onToggleLinoBackground: (Boolean) -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
@@ -206,6 +212,7 @@ fun PermissionsSetupScreen(
 
     var refreshTick by remember { mutableIntStateOf(0) }
     var deniedFeedback by remember { mutableStateOf<String?>(null) }
+    var lastRequestedPerm by remember { mutableStateOf("") }
 
     val singlePermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -213,7 +220,11 @@ fun PermissionsSetupScreen(
         refreshTick++
         onRefreshCapabilities()
         if (!granted) {
-            deniedFeedback = s.cameraPermissionDeniedErr
+            deniedFeedback = if (lastRequestedPerm == Manifest.permission.RECORD_AUDIO) {
+                s.micPermissionDeniedErr
+            } else {
+                s.cameraPermissionDeniedErr
+            }
         } else {
             deniedFeedback = null
         }
@@ -227,6 +238,8 @@ fun PermissionsSetupScreen(
     }
 
     val cameraGranted = remember(refreshTick) { inspector.hasPermission(Manifest.permission.CAMERA) }
+    val micGranted = remember(refreshTick) { inspector.hasPermission(Manifest.permission.RECORD_AUDIO) }
+    val batteryIgnored = remember(refreshTick) { inspector.isIgnoringBatteryOptimizations() }
     val wifiPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.NEARBY_WIFI_DEVICES
     } else {
@@ -281,7 +294,62 @@ fun PermissionsSetupScreen(
                 granted = cameraGranted,
                 buttonLabel = s.grantPermission,
                 testTag = "perm_camera_btn",
-                onAction = { singlePermLauncher.launch(Manifest.permission.CAMERA) }
+                onAction = {
+                    lastRequestedPerm = Manifest.permission.CAMERA
+                    singlePermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            )
+
+            PermissionRowCard(
+                icon = Icons.Default.Mic,
+                title = s.permMicTitle,
+                description = s.permMicDesc,
+                granted = micGranted,
+                buttonLabel = s.grantPermission,
+                testTag = "perm_mic_btn",
+                onAction = {
+                    lastRequestedPerm = Manifest.permission.RECORD_AUDIO
+                    singlePermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            )
+
+            // Explicit listening master switch & battery optimization guidance
+            GlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.linoDisableListeningToggle, style = MaterialTheme.typography.titleMedium)
+                        Text(s.linoPrivacyNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = linoBackgroundEnabled,
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable && !micGranted) {
+                                lastRequestedPerm = Manifest.permission.RECORD_AUDIO
+                                singlePermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                onToggleLinoBackground(wantEnable)
+                            }
+                        },
+                        modifier = Modifier.testTag("perm_listening_master_switch")
+                    )
+                }
+            }
+
+            PermissionRowCard(
+                icon = Icons.Default.BatteryChargingFull,
+                title = "${s.permBatteryTitle} (${s.optional})",
+                description = s.permBatteryDesc,
+                granted = batteryIgnored,
+                buttonLabel = s.openSettings,
+                testTag = "perm_battery_btn",
+                onAction = {
+                    onOpenBatterySettings()
+                    refreshTick++
+                }
             )
 
             PermissionRowCard(
@@ -291,7 +359,10 @@ fun PermissionsSetupScreen(
                 granted = wifiGranted,
                 buttonLabel = s.grantPermission,
                 testTag = "perm_wifi_btn",
-                onAction = { singlePermLauncher.launch(wifiPerm) }
+                onAction = {
+                    lastRequestedPerm = wifiPerm
+                    singlePermLauncher.launch(wifiPerm)
+                }
             )
 
             PermissionRowCard(

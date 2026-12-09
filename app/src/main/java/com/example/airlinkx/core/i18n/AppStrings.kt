@@ -8,6 +8,7 @@ import com.example.airlinkx.core.domain.CapabilityLevel
 import com.example.airlinkx.core.domain.FeatureHonestyStatus
 import com.example.airlinkx.core.domain.GestureLifecycleState
 import com.example.airlinkx.core.domain.GestureType
+import com.example.airlinkx.core.domain.LinoState
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.TransportChannel
 
@@ -140,8 +141,54 @@ data class AppStrings(
     val cameraPermissionDeniedErr: String,
     val storageInsufficientErr: String,
     val verificationFailedErr: String,
-    val pairingExpiredErr: String
+    val pairingExpiredErr: String,
+    val permMicTitle: String,
+    val permMicDesc: String,
+    val micPermissionDeniedErr: String,
+    val permBatteryTitle: String,
+    val permBatteryDesc: String,
+    val linoTitle: String,
+    val linoSubtitle: String,
+    val linoWakeWordLabel: String,
+    val linoBackgroundListening: String,
+    val linoTalkNow: String,
+    val linoDisable: String,
+    val linoEnable: String,
+    val linoCommandHint: String,
+    val linoSendCommand: String,
+    val linoVoiceHistoryTab: String,
+    val linoConfirmTitle: String,
+    val linoTtsReplies: String,
+    val linoConfirmSensitive: String,
+    val linoResumeOnBoot: String,
+    val linoConfidenceLabel: String,
+    val linoPrivacyNote: String,
+    val linoDisableListeningToggle: String,
+    val linoBatteryOptimized: String,
+    val linoBatteryUnrestricted: String
 ) {
+    fun linoStateLabel(state: LinoState): String = when (language) {
+        AppLanguage.ENGLISH -> when (state) {
+            LinoState.STANDBY -> "Standby"
+            LinoState.WAKE_LISTENING -> "Wake Listening"
+            LinoState.COMMAND_LISTENING -> "Listening..."
+            LinoState.PROCESSING -> "Processing"
+            LinoState.SPEAKING -> "Speaking"
+            LinoState.AWAITING_CONFIRMATION -> "Confirm Action"
+            LinoState.PAUSED -> "Paused"
+            LinoState.ERROR -> "Attention"
+        }
+        AppLanguage.ARABIC -> when (state) {
+            LinoState.STANDBY -> "في الانتظار"
+            LinoState.WAKE_LISTENING -> "استماع لكلمة التنبيه"
+            LinoState.COMMAND_LISTENING -> "يستمع للأمر..."
+            LinoState.PROCESSING -> "جاري المعالجة"
+            LinoState.SPEAKING -> "يتحدث"
+            LinoState.AWAITING_CONFIRMATION -> "بانتظار التأكيد"
+            LinoState.PAUSED -> "متوقف مؤقتاً"
+            LinoState.ERROR -> "تنبيه"
+        }
+    }
     fun gestureLabel(g: GestureType): String = when (language) {
         AppLanguage.ENGLISH -> when (g) {
             GestureType.NONE -> "None"
@@ -480,7 +527,31 @@ val EnglishStrings = AppStrings(
     cameraPermissionDeniedErr = "Camera permission denied. Enable Camera access to run Air Vision or QR Scanner.",
     storageInsufficientErr = "Insufficient storage space available for this transfer.",
     verificationFailedErr = "SHA-256 integrity verification failed. Temporary file quarantined.",
-    pairingExpiredErr = "Pairing session expired or locked after failed attempts. Generate a new QR."
+    pairingExpiredErr = "Pairing session expired or locked after failed attempts. Generate a new QR.",
+    permMicTitle = "Microphone (LINO Voice)",
+    permMicDesc = "Required only when you tap Talk to LINO or enable opt-in wake-word listening. Audio is never uploaded or recorded continuously.",
+    micPermissionDeniedErr = "Microphone permission is required for voice listening. You can still type commands to LINO anytime.",
+    permBatteryTitle = "Battery Optimization Exemption",
+    permBatteryDesc = "Helps Android keep opt-in LINO foreground listening reliable without aggressive background termination.",
+    linoTitle = "LINO Voice & Air Assistant",
+    linoSubtitle = "Bilingual Arabic & English voice + gesture unified control",
+    linoWakeWordLabel = "Wake Word",
+    linoBackgroundListening = "Always-Ready Wake Listening (Opt-In)",
+    linoTalkNow = "Talk to LINO",
+    linoDisable = "Disable",
+    linoEnable = "Enable Listening",
+    linoCommandHint = "Type or speak: \"Turn Wi-Fi on\", \"افتح الكاميرا\", \"ارسلها للتابلت\"...",
+    linoSendCommand = "Run",
+    linoVoiceHistoryTab = "LINO Voice",
+    linoConfirmTitle = "LINO Confirmation Required",
+    linoTtsReplies = "Spoken Voice Replies (TTS)",
+    linoConfirmSensitive = "Confirm Sensitive Actions (Transfer / Lock / Wi-Fi)",
+    linoResumeOnBoot = "Prompt to Resume LINO After Reboot",
+    linoConfidenceLabel = "Voice NLU Confidence Threshold",
+    linoPrivacyNote = "On-device processing preferred. Microphone indicator stays visible; no background audio is stored.",
+    linoDisableListeningToggle = "Listening Master Switch",
+    linoBatteryOptimized = "Battery Optimized (May Pause)",
+    linoBatteryUnrestricted = "Unrestricted"
 )
 
 val ArabicStrings = AppStrings(
@@ -612,7 +683,31 @@ val ArabicStrings = AppStrings(
     cameraPermissionDeniedErr = "تم رفض إذن الكاميرا. امنح الإذن لتشغيل الرؤية الهوائية أو مسح QR.",
     storageInsufficientErr = "المساحة التخزينية المتاحة غير كافية لهذا النقل.",
     verificationFailedErr = "فشل التحقق من سلامة SHA-256. تم عزل الملف المؤقت.",
-    pairingExpiredErr = "انتهت صلاحية جلسة الإقران أو تم قفلها. أنشئ رمز QR جديداً."
+    pairingExpiredErr = "انتهت صلاحية جلسة الإقران أو تم قفلها. أنشئ رمز QR جديداً.",
+    permMicTitle = "الميكروفون (مساعد LINO الصوتي)",
+    permMicDesc = "مطلوب فقط عند التحدث إلى LINO أو تفعيل الاستماع لكلمة التنبيه. لا يتم تسجيل أو رفع الصوت أبداً.",
+    micPermissionDeniedErr = "إذن الميكروفون مطلوب للاستماع الصوتي. يمكنك دائماً كتابة الأوامر لـ LINO مباشرة.",
+    permBatteryTitle = "استثناء تحسين البطارية",
+    permBatteryDesc = "يساعد أندرويد على إبقاء خدمة LINO مستقرّة دون إيقافها تلقائياً في الخلفية.",
+    linoTitle = "مساعد LINO الصوتي والتحكم الموحد",
+    linoSubtitle = "تحكم ذكي موحد بالصوت (عربي / إنجليزي) والإيماءات الهوائية",
+    linoWakeWordLabel = "كلمة التنبيه",
+    linoBackgroundListening = "الاستماع المستمر لكلمة التنبيه (اختياري)",
+    linoTalkNow = "تحدث إلى LINO",
+    linoDisable = "تعطيل",
+    linoEnable = "تفعيل الاستماع",
+    linoCommandHint = "قل أو اكتب: \"افتح الكاميرا\"، \"ارفع الصوت\"، \"خذ لقطة شاشة\"...",
+    linoSendCommand = "تنفيذ",
+    linoVoiceHistoryTab = "أوامر LINO",
+    linoConfirmTitle = "تأكيد إجراء LINO",
+    linoTtsReplies = "الرد الصوتي الناطق (TTS)",
+    linoConfirmSensitive = "تأكيد الإجراءات الحساسة (النقل / القفل / الواي فاي)",
+    linoResumeOnBoot = "التنبيه لاستئناف LINO بعد إعادة التشغيل",
+    linoConfidenceLabel = "حد الثقة لفهم الأوامر الصوتية",
+    linoPrivacyNote = "تُفضّل المعالجة المحلية على الجهاز. مؤشر الميكروفون ظاهر دائماً ولا يتم حفظ أي تسجيلات.",
+    linoDisableListeningToggle = "المفتاح الرئيسي للاستماع الصوتي",
+    linoBatteryOptimized = "محسّن للبطارية (قد يتوقف)",
+    linoBatteryUnrestricted = "غير مقيد"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

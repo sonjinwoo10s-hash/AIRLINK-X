@@ -19,6 +19,8 @@ import com.example.airlinkx.core.domain.FeatureStatusEntry
 import com.example.airlinkx.core.domain.GestureRuleConfig
 import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.domain.HandTrackingFrame
+import com.example.airlinkx.core.domain.LinoActionOutcome
+import com.example.airlinkx.core.domain.LinoUiState
 import com.example.airlinkx.core.domain.PairingSession
 import com.example.airlinkx.core.domain.PowerMode
 import com.example.airlinkx.core.domain.TransferItem
@@ -29,6 +31,7 @@ import com.example.airlinkx.core.domain.VisionDiagnostics
 import com.example.airlinkx.data.db.ActionLogEntity
 import com.example.airlinkx.data.db.GestureProfileEntity
 import com.example.airlinkx.data.db.ScreenshotRecordEntity
+import com.example.airlinkx.data.db.VoiceCommandEntity
 import com.example.airlinkx.pointer.AirPointerState
 import com.example.airlinkx.screen.AirScreenCaptureService
 import com.example.airlinkx.screen.AnnotationStroke
@@ -37,6 +40,7 @@ import com.example.airlinkx.transfer.AirTransferForegroundService
 import com.example.airlinkx.transfer.ChunkedFileProtocol
 import com.example.airlinkx.transfer.StagedLocalFile
 import com.example.airlinkx.vision.HandLandmarkerModelManager
+import com.example.airlinkx.voice.LinoAssistantController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -109,6 +113,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emptyList()
     )
 
+    val voiceCommands: StateFlow<List<VoiceCommandEntity>> = container.voiceCommandDao.observeVoiceCommands().stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val linoState: StateFlow<LinoUiState> = container.linoAssistantController.uiState
+
+    private val _linoNavigationRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val linoNavigationRequests: SharedFlow<String> = _linoNavigationRequests.asSharedFlow()
+
     val visionDiagnostics: StateFlow<VisionDiagnostics> = visionEngine.diagnostics
     val latestHandFrame: StateFlow<HandTrackingFrame?> = visionEngine.latestFrame
     val modelState: StateFlow<HandLandmarkerModelManager.ModelState> = visionEngine.modelManager.state
@@ -152,6 +167,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val stagedLookup = mutableMapOf<String, StagedLocalFile>()
 
     init {
+        container.linoAssistantController.workspaceBridge = object : LinoAssistantController.AppWorkspaceBridge {
+            override fun onSendLatestToDeviceTarget(targetKeyword: String): LinoActionOutcome {
+                val matchedPeer = if (targetKeyword.isNotBlank()) {
+                    pairedDevices.value.firstOrNull {
+                        it.displayName.contains(targetKeyword, ignoreCase = true) ||
+                            it.devicePlatform.contains(targetKeyword, ignoreCase = true)
+                    } ?: discoveredLanPeers.value.firstOrNull {
+                        it.displayName.contains(targetKeyword, ignoreCase = true) ||
+                            it.devicePlatform.contains(targetKeyword, ignoreCase = true)
+                    }
+                } else null
+
+                if (matchedPeer != null) {
+                    _selectedPeer.value = matchedPeer
+                }
+
+                // If no staged file yet, auto-stage latest screenshot if available
+                if (_stagedFiles.value.isEmpty()) {
+                    screenshots.value.firstOrNull { !it.isVideoRecording }?.let { shot ->
+                        val f = File(shot.filePath)
+                        if (f.exists()) {
+                            stageLocalFile(f, "image/png")
+                        }
+                    }
+                }
+
+                val peer = _selectedPeer.value
+                val files = _stagedFiles.value
+                if (files.isEmpty()) {
+                    return LinoActionOutcome(
+                        succeeded = false,
+                        osConfirmed = false,
+                        userMessageEn = "No image or file is staged yet. Take a screenshot or pick a file in File Manager first.",
+                        userMessageAr = "لا توجد صورة أو ملف جاهز بعد. التقط شاشة أو اختر ملفاً أولاً."
+                    )
+                }
+                if (peer == null) {
+                    if (container.browserReceiverServer.state.value.isRunning) {
+                        return LinoActionOutcome(
+                            succeeded = true,
+                            osConfirmed = true,
+                            userMessageEn = "Published ${files.size} file(s) to Browser Receiver for your ${targetKeyword.ifBlank { "device" }}.",
+                            userMessageAr = "تم نشر ${files.size} ملف عبر مستقبل المتصفح لجهازك."
+                        )
+                    }
+                    return LinoActionOutcome(
+                        succeeded = false,
+                        osConfirmed = false,
+                        userMessageEn = "No paired ${targetKeyword.ifBlank { "target" }} device found. Open Air Connect to pair via QR.",
+                        userMessageAr = "لم يتم العثور على جهاز مقترن. افتح الاتصال لإقران الجهاز أولاً."
+                    )
+                }
+                sendAllStagedFiles()
+                return LinoActionOutcome(
+                    succeeded = true,
+                    osConfirmed = true,
+                    userMessageEn = "Started encrypted transfer of ${files.size} file(s) to ${peer.displayName}.",
+                    userMessageAr = "بدأ النقل المشفر لـ ${files.size} ملف إلى ${peer.displayName}."
+                )
+            }
+
+            override fun onStartTransferWorkflow(): LinoActionOutcome {
+                val files = _stagedFiles.value
+                val peer = _selectedPeer.value
+                if (files.isEmpty() || peer == null) {
+                    _linoNavigationRequests.tryEmit("transfer")
+                    return LinoActionOutcome(
+                        succeeded = false,
+                        osConfirmed = false,
+                        userMessageEn = "Opened Transfer Center. Stage files and select a paired receiver to start.",
+                        userMessageAr = "تم فتح مركز النقل. جهّز الملفات واختر جهاز المستلم للبدء."
+                    )
+                }
+                sendAllStagedFiles()
+                return LinoActionOutcome(
+                    succeeded = true,
+                    osConfirmed = true,
+                    userMessageEn = "Transfer started to ${peer.displayName}.",
+                    userMessageAr = "بدأ نقل الملفات إلى ${peer.displayName}."
+                )
+            }
+
+            override fun onOpenInternalRoute(routeKey: String): Boolean {
+                return _linoNavigationRequests.tryEmit(routeKey)
+            }
+        }
         viewModelScope.launch {
             profileRepo.ensureSeeded()
         }
@@ -261,6 +362,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshCapabilities() {
         _capabilities.value = container.capabilityInspector.inspect()
         _accessibilityEnabled.value = container.capabilityInspector.isAccessibilityServiceEnabled()
+        container.linoAssistantController.refreshEnvironmentFlags()
         visionEngine.modelManager.refreshStatus()
     }
 
@@ -286,6 +388,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDiagnosticOverlay(b: Boolean) = viewModelScope.launch { prefsRepo.setDiagnosticOverlay(b) }
     fun setShowAirPointer(b: Boolean) = viewModelScope.launch { prefsRepo.setShowAirPointer(b) }
     fun setAutoAcceptTrusted(b: Boolean) = viewModelScope.launch { prefsRepo.setAutoAcceptTrusted(b) }
+
+    // LINO Voice Assistant Actions & Preferences
+    fun setLinoWakeWord(word: String) = viewModelScope.launch { prefsRepo.setLinoWakeWord(word) }
+    fun setLinoTtsEnabled(enabled: Boolean) = viewModelScope.launch { prefsRepo.setLinoTtsEnabled(enabled) }
+    fun setLinoConfirmSensitive(enabled: Boolean) = viewModelScope.launch { prefsRepo.setLinoConfirmSensitive(enabled) }
+    fun setLinoResumeOnBoot(enabled: Boolean) = viewModelScope.launch { prefsRepo.setLinoResumeOnBoot(enabled) }
+    fun setLinoConfidenceThreshold(value: Float) = viewModelScope.launch { prefsRepo.setLinoConfidenceThreshold(value) }
+    fun setLinoBackgroundEnabled(enabled: Boolean) {
+        if (enabled) container.linoAssistantController.enableBackgroundListening()
+        else container.linoAssistantController.disableListening()
+    }
+    fun talkToLino() = container.linoAssistantController.requestSingleCommandListen()
+    fun pauseLino() = container.linoAssistantController.pauseListening()
+    fun resumeLino() = container.linoAssistantController.resumeListening()
+    fun disableLino() = container.linoAssistantController.disableListening()
+    fun submitLinoTextCommand(text: String) = container.linoAssistantController.processUtterance(text, source = "TEXT")
+    fun resolveLinoConfirmation(approved: Boolean) = container.linoAssistantController.resolvePendingConfirmation(approved)
+    fun openBatteryOptimizationSettings() {
+        container.linoAssistantController.systemController.openBatteryOptimizationSettings()
+    }
+    fun runQuickDeviceVolume(up: Boolean) = container.linoAssistantController.processUtterance(
+        if (up) "Increase volume" else "Decrease volume",
+        source = "QUICK_CONTROL"
+    )
+    fun runQuickMediaToggle() = container.linoAssistantController.processUtterance("Pause the video", source = "QUICK_CONTROL")
+    fun runQuickWifiPanel() = container.linoAssistantController.processUtterance("Turn Wi-Fi on", source = "QUICK_CONTROL")
+    fun runQuickCamera() = container.linoAssistantController.processUtterance("Open camera", source = "QUICK_CONTROL")
+    fun runQuickLockDevice() = container.linoAssistantController.processUtterance("Lock screen", source = "QUICK_CONTROL")
 
     fun downloadHandModel() = viewModelScope.launch {
         val result = visionEngine.modelManager.downloadOfficialModel()
@@ -573,6 +703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         container.lanTransport.shutdown()
         container.browserReceiverServer.stop()
         container.wifiDirectManager.release()
+        container.linoAssistantController.shutdown()
         super.onCleared()
     }
 }

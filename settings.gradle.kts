@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AirLink X"
+rootProject.name = "AIRLINK-X"
 
 include(":app")

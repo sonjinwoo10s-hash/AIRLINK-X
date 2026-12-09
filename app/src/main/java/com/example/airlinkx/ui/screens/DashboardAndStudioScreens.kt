@@ -5,6 +5,13 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,15 +33,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Security
@@ -43,6 +57,9 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -67,6 +84,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -84,6 +104,8 @@ import com.example.airlinkx.core.domain.DiscoveredPeer
 import com.example.airlinkx.core.domain.GestureRuleConfig
 import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.domain.HandTrackingFrame
+import com.example.airlinkx.core.domain.LinoState
+import com.example.airlinkx.core.domain.LinoUiState
 import com.example.airlinkx.core.domain.TransferItem
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.UserPreferencesState
@@ -91,6 +113,7 @@ import com.example.airlinkx.core.domain.VisionDiagnostics
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.data.db.ActionLogEntity
 import com.example.airlinkx.data.db.GestureProfileEntity
+import com.example.airlinkx.data.db.VoiceCommandEntity
 import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.HandLandmarkOverlay
 import com.example.airlinkx.ui.components.SectionHeader
@@ -98,6 +121,7 @@ import com.example.airlinkx.ui.components.StatusPill
 import com.example.airlinkx.ui.components.formatBytes
 import com.example.airlinkx.vision.AirVisionEngine
 import com.example.airlinkx.vision.HandLandmarkerModelManager
+import kotlin.math.sin
 import com.example.ui.theme.Amber400
 import com.example.ui.theme.Cyan400
 import com.example.ui.theme.Emerald400
@@ -120,7 +144,23 @@ fun DashboardScreen(
     browserServerRunning: Boolean,
     onNavigate: (String) -> Unit,
     onDownloadModel: () -> Unit,
-    onToggleLanguage: () -> Unit
+    onToggleLanguage: () -> Unit,
+    linoState: LinoUiState = LinoUiState(),
+    recentVoiceCommands: List<VoiceCommandEntity> = emptyList(),
+    onTalkToLino: () -> Unit = {},
+    onToggleLinoBackground: (Boolean) -> Unit = {},
+    onPauseLino: () -> Unit = {},
+    onResumeLino: () -> Unit = {},
+    onDisableLino: () -> Unit = {},
+    onSubmitLinoCommand: (String) -> Unit = {},
+    onResolveLinoConfirm: (Boolean) -> Unit = {},
+    onRefreshCapabilities: () -> Unit = {},
+    onQuickVolume: (Boolean) -> Unit = {},
+    onQuickMediaToggle: () -> Unit = {},
+    onQuickWifiPanel: () -> Unit = {},
+    onQuickCamera: () -> Unit = {},
+    onQuickLock: () -> Unit = {},
+    onQuickScreenshot: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val activeTransfers = transfers.count { it.status == TransferStatus.TRANSFERRING || it.status == TransferStatus.QUEUED }
@@ -161,6 +201,21 @@ fun DashboardScreen(
                     }
                 }
             }
+
+            // Central LINO Voice Assistant Card
+            LinoAssistantHeroCard(
+                prefs = prefs,
+                linoState = linoState,
+                recentVoiceCommands = recentVoiceCommands,
+                onTalkToLino = onTalkToLino,
+                onToggleBackground = onToggleLinoBackground,
+                onPause = onPauseLino,
+                onResume = onResumeLino,
+                onDisable = onDisableLino,
+                onSubmitCommand = onSubmitLinoCommand,
+                onResolveConfirm = onResolveLinoConfirm,
+                onRefreshMicPerm = onRefreshCapabilities
+            )
 
             // Huawei Mode Banner + Compatibility Honesty
             GlassCard {
@@ -261,10 +316,23 @@ fun DashboardScreen(
                 }
             }
 
-            // Quick Controls
+            // Quick Controls (Unified Device + Navigation Tiles)
             GlassCard {
                 SectionHeader(title = s.quickControls, icon = Icons.Default.Bolt)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickTileButton("Vol +", Icons.Default.VolumeUp, "quick_vol_up") { onQuickVolume(true) }
+                    QuickTileButton("Vol -", Icons.Default.VolumeDown, "quick_vol_down") { onQuickVolume(false) }
+                    QuickTileButton("Play/Pause", Icons.Default.PlayArrow, "quick_media_toggle") { onQuickMediaToggle() }
+                    QuickTileButton(s.captureScreenshot, Icons.Default.Screenshot, "quick_capture_now") { onQuickScreenshot() }
+                    QuickTileButton("Wi-Fi Panel", Icons.Default.Wifi, "quick_wifi") { onQuickWifiPanel() }
+                    QuickTileButton("Camera", Icons.Default.CameraAlt, "quick_device_cam") { onQuickCamera() }
+                    QuickTileButton("Lock", Icons.Default.Lock, "quick_lock") { onQuickLock() }
+                }
+                Spacer(Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -328,6 +396,287 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinoAssistantHeroCard(
+    prefs: UserPreferencesState,
+    linoState: LinoUiState,
+    recentVoiceCommands: List<VoiceCommandEntity>,
+    onTalkToLino: () -> Unit,
+    onToggleBackground: (Boolean) -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onDisable: () -> Unit,
+    onSubmitCommand: (String) -> Unit,
+    onResolveConfirm: (Boolean) -> Unit,
+    onRefreshMicPerm: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    var commandText by remember { mutableStateOf("") }
+    var pendingMode by remember { mutableStateOf("talk") }
+
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onRefreshMicPerm()
+        if (granted) {
+            if (pendingMode == "bg") onToggleBackground(true) else onTalkToLino()
+        }
+    }
+
+    val isActiveListening = linoState.state == LinoState.WAKE_LISTENING ||
+        linoState.state == LinoState.COMMAND_LISTENING ||
+        linoState.state == LinoState.SPEAKING
+
+    val statusColor = when (linoState.state) {
+        LinoState.COMMAND_LISTENING, LinoState.SPEAKING -> Emerald400
+        LinoState.WAKE_LISTENING -> Cyan400
+        LinoState.AWAITING_CONFIRMATION, LinoState.PAUSED -> Amber400
+        LinoState.ERROR -> Rose400
+        else -> Sky400
+    }
+
+    GlassCard(accentBorder = isActiveListening || linoState.pendingConfirmation != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("dash_lino_card")) {
+            SectionHeader(
+                title = s.linoTitle,
+                subtitle = s.linoSubtitle,
+                icon = Icons.Default.GraphicEq,
+                trailing = {
+                    StatusPill(
+                        label = s.linoStateLabel(linoState.state),
+                        active = isActiveListening,
+                        activeColor = statusColor,
+                        inactiveColor = statusColor
+                    )
+                }
+            )
+
+            // Animated Voice Waveform Visualizer
+            LinoWaveformBar(
+                rms = linoState.audioLevelRms,
+                state = linoState.state
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${s.linoWakeWordLabel}: \"${prefs.linoWakeWord}\" / \"لينو\" • ${if (linoState.onDeviceRecognizerAvailable) "On-Device Speech" else "System/Text"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Sky400,
+                    modifier = Modifier.weight(1f)
+                )
+                if (linoState.micInUseByOtherApp) {
+                    StatusPill(label = "Mic Busy", active = false, inactiveColor = Amber400)
+                }
+            }
+
+            // Interactive Voice Control Buttons
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (!linoState.micPermissionGranted) {
+                            pendingMode = "talk"
+                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            onTalkToLino()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                    modifier = Modifier.testTag("dash_lino_talk_btn")
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.linoTalkNow, fontWeight = FontWeight.Bold)
+                }
+
+                if (!linoState.backgroundEnabled) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!linoState.micPermissionGranted) {
+                                pendingMode = "bg"
+                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                onToggleBackground(true)
+                            }
+                        },
+                        modifier = Modifier.testTag("dash_lino_bg_btn")
+                    ) {
+                        Text(s.linoEnable)
+                    }
+                } else {
+                    if (linoState.isPaused) {
+                        OutlinedButton(onClick = onResume, modifier = Modifier.testTag("dash_lino_resume_btn")) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.resume)
+                        }
+                    } else {
+                        OutlinedButton(onClick = onPause, modifier = Modifier.testTag("dash_lino_pause_btn")) {
+                            Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.pause)
+                        }
+                    }
+                    OutlinedButton(onClick = onDisable, modifier = Modifier.testTag("dash_lino_disable_btn")) {
+                        Icon(Icons.Default.MicOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.linoDisable)
+                    }
+                }
+            }
+
+            // Sensitive Confirmation Prompt Card
+            linoState.pendingConfirmation?.let { pending ->
+                val prompt = if (prefs.language == AppLanguage.ARABIC) pending.promptAr else pending.promptEn
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Amber400.copy(alpha = 0.14f))
+                        .padding(12.dp)
+                        .testTag("dash_lino_confirm_card"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(s.linoConfirmTitle, style = MaterialTheme.typography.titleSmall, color = Amber400)
+                    Text(prompt, style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onResolveConfirm(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Navy950),
+                            modifier = Modifier.testTag("dash_lino_confirm_yes")
+                        ) { Text(s.approve, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(
+                            onClick = { onResolveConfirm(false) },
+                            modifier = Modifier.testTag("dash_lino_confirm_no")
+                        ) { Text(s.cancel) }
+                    }
+                }
+            }
+
+            // Transcript & Response Feedback
+            if (linoState.lastTranscript.isNotBlank() || linoState.lastResponse.isNotBlank() || linoState.lastError != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Navy950.copy(alpha = 0.7f))
+                        .padding(10.dp)
+                        .testTag("dash_lino_response"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (linoState.lastTranscript.isNotBlank()) {
+                        Text("\"${linoState.lastTranscript}\"", style = MaterialTheme.typography.labelLarge, color = Cyan400)
+                    }
+                    if (linoState.lastResponse.isNotBlank()) {
+                        Text(linoState.lastResponse, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (linoState.lastError != null) {
+                        Text(linoState.lastError, style = MaterialTheme.typography.labelSmall, color = Rose400)
+                    }
+                }
+            }
+
+            // Text Command Fallback & Bilingual Command Input Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = commandText,
+                    onValueChange = { commandText = it },
+                    placeholder = { Text(s.linoCommandHint, maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("dash_lino_input")
+                )
+                Button(
+                    onClick = {
+                        if (commandText.isNotBlank()) {
+                            onSubmitCommand(commandText)
+                            commandText = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                    modifier = Modifier.height(52.dp).testTag("dash_lino_send_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s.linoSendCommand, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (recentVoiceCommands.isNotEmpty()) {
+                Text(
+                    text = recentVoiceCommands.take(2).joinToString(" • ") { "${it.intent} (${if (it.succeeded) "OK" else "Prompt"})" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(s.linoPrivacyNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun LinoWaveformBar(rms: Float, state: LinoState) {
+    val transition = rememberInfiniteTransition(label = "lino_wave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+        label = "lino_wave_phase"
+    )
+
+    val activeColor = when (state) {
+        LinoState.COMMAND_LISTENING -> Emerald400
+        LinoState.SPEAKING -> Sky400
+        LinoState.WAKE_LISTENING -> Cyan400
+        LinoState.AWAITING_CONFIRMATION -> Amber400
+        LinoState.ERROR -> Rose400
+        else -> Navy850.copy(alpha = 0.9f)
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Navy950.copy(alpha = 0.55f))
+    ) {
+        val barCount = 24
+        val spacing = size.width / (barCount * 2f + 1f)
+        val baseAmplitude = when (state) {
+            LinoState.COMMAND_LISTENING -> maxOf(0.45f, rms)
+            LinoState.SPEAKING -> 0.58f
+            LinoState.WAKE_LISTENING -> maxOf(0.24f, rms)
+            LinoState.PROCESSING -> 0.35f
+            else -> 0.10f
+        }
+
+        for (i in 0 until barCount) {
+            val wave = if (state == LinoState.STANDBY || state == LinoState.PAUSED) {
+                0.15f
+            } else {
+                0.5f + 0.5f * sin(phase + i * 0.45f)
+            }
+            val barHeight = (size.height * 0.78f * baseAmplitude * (0.4f + 0.6f * wave)).coerceIn(4f, size.height * 0.85f)
+            val x = spacing + i * spacing * 2f
+            val y = (size.height - barHeight) / 2f
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(x, y),
+                size = Size(spacing, barHeight),
+                cornerRadius = CornerRadius(spacing / 2f, spacing / 2f)
+            )
         }
     }
 }

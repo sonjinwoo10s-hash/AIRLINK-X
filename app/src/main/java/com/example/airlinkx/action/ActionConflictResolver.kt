@@ -26,6 +26,7 @@ class ActionConflictResolver {
     private val lastActionTriggerMs = mutableMapOf<AirActionType, Long>()
     private val lastGestureTriggerMs = mutableMapOf<GestureType, Long>()
     private val lastDoubleTapWindowMs = mutableMapOf<GestureType, Long>()
+    private val lastCategoryTriggerMs = mutableMapOf<ActionCategory, Long>()
 
     private var lastSequenceGesture: GestureType = GestureType.NONE
     private var lastSequenceTimeMs: Long? = null
@@ -34,8 +35,31 @@ class ActionConflictResolver {
         lastActionTriggerMs.clear()
         lastGestureTriggerMs.clear()
         lastDoubleTapWindowMs.clear()
+        lastCategoryTriggerMs.clear()
         lastSequenceGesture = GestureType.NONE
         lastSequenceTimeMs = null
+    }
+
+    /**
+     * Records an action executed by LINO Voice or UI quick controls so hand gestures in the
+     * conflicting category are suppressed for [cooldownMs] (unified voice + gesture arbitration).
+     */
+    fun recordUnifiedCategoryTrigger(category: ActionCategory, nowMs: Long = System.currentTimeMillis()) {
+        lastCategoryTriggerMs[category] = nowMs
+    }
+
+    fun hasActiveCategoryCooldown(category: ActionCategory, cooldownMs: Long = 1000L, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val directLast = lastCategoryTriggerMs[category]
+        if (directLast != null && nowMs - directLast < cooldownMs) return true
+        // Screenshot & Transfer mutually exclude each other during active burst windows
+        if (category == ActionCategory.SCREENSHOT) {
+            val transferLast = lastCategoryTriggerMs[ActionCategory.TRANSFER]
+            if (transferLast != null && nowMs - transferLast < cooldownMs) return true
+        } else if (category == ActionCategory.TRANSFER) {
+            val screenLast = lastCategoryTriggerMs[ActionCategory.SCREENSHOT]
+            if (screenLast != null && nowMs - screenLast < cooldownMs) return true
+        }
+        return false
     }
 
     fun resolve(
@@ -89,8 +113,9 @@ class ActionConflictResolver {
 
             if (actionToRun == AirActionType.NONE) continue
 
-            // Conflict check: never run two actions in the same exclusive category or incompatible pairs
+            // Conflict check: never run two actions in the same exclusive category or while voice just triggered same category
             if (hasCategoryConflict(actionToRun.category, usedCategories)) continue
+            if (hasActiveCategoryCooldown(actionToRun.category, minOf(rule.cooldownMs, 1200L), now)) continue
 
             val lastGesture = lastGestureTriggerMs[event.gesture]
             val lastAction = lastActionTriggerMs[actionToRun]
@@ -102,6 +127,7 @@ class ActionConflictResolver {
 
             lastGestureTriggerMs[event.gesture] = now
             lastActionTriggerMs[actionToRun] = now
+            lastCategoryTriggerMs[actionToRun.category] = now
             usedCategories.add(actionToRun.category)
 
             results.add(
@@ -121,6 +147,7 @@ class ActionConflictResolver {
                 areActionsCompatible(actionToRun, secondary)
             ) {
                 usedCategories.add(secondary.category)
+                lastCategoryTriggerMs[secondary.category] = now
                 results.add(
                     ResolvedActionInvocation(
                         gesture = event.gesture,
