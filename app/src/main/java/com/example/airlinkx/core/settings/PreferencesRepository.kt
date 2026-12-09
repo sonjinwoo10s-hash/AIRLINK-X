@@ -1,0 +1,107 @@
+package com.example.airlinkx.core.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.airlinkx.core.domain.AppLanguage
+import com.example.airlinkx.core.domain.PowerMode
+import com.example.airlinkx.core.domain.UserPreferencesState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.airLinkDataStore: DataStore<Preferences> by preferencesDataStore(name = "airlinkx_prefs")
+
+class PreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val LANGUAGE = stringPreferencesKey("language")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val ACTIVE_PROFILE_ID = longPreferencesKey("active_profile_id")
+        val POWER_MODE = stringPreferencesKey("power_mode")
+        val GESTURE_SENSITIVITY = floatPreferencesKey("gesture_sensitivity")
+        val GESTURE_COOLDOWN_MS = longPreferencesKey("gesture_cooldown_ms")
+        val SCROLL_SENSITIVITY = floatPreferencesKey("scroll_sensitivity")
+        val POINTER_SPEED = floatPreferencesKey("pointer_speed")
+        val DIAGNOSTIC_OVERLAY = booleanPreferencesKey("diagnostic_overlay")
+        val SHOW_AIR_POINTER = booleanPreferencesKey("show_air_pointer")
+        val AUTO_ACCEPT_TRUSTED = booleanPreferencesKey("auto_accept_trusted")
+        val LOW_POWER_FPS_CAP = intPreferencesKey("low_power_fps_cap")
+        val PERFORMANCE_FPS_CAP = intPreferencesKey("performance_fps_cap")
+    }
+
+    val preferencesFlow: Flow<UserPreferencesState> = context.airLinkDataStore.data.map { prefs ->
+        val lang = prefs[Keys.LANGUAGE]?.let { code ->
+            AppLanguage.entries.firstOrNull { it.code == code }
+        } ?: AppLanguage.ENGLISH
+        val power = prefs[Keys.POWER_MODE]?.let { name ->
+            runCatching { PowerMode.valueOf(name) }.getOrNull()
+        } ?: PowerMode.BALANCED
+
+        UserPreferencesState(
+            language = lang,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L,
+            powerMode = power,
+            gestureSensitivity = prefs[Keys.GESTURE_SENSITIVITY] ?: 0.72f,
+            gestureCooldownMs = prefs[Keys.GESTURE_COOLDOWN_MS] ?: 900L,
+            scrollSensitivity = prefs[Keys.SCROLL_SENSITIVITY] ?: 1.0f,
+            pointerSpeed = prefs[Keys.POINTER_SPEED] ?: 1.25f,
+            showDiagnosticOverlay = prefs[Keys.DIAGNOSTIC_OVERLAY] ?: true,
+            showAirPointer = prefs[Keys.SHOW_AIR_POINTER] ?: true,
+            autoAcceptTrustedDevices = prefs[Keys.AUTO_ACCEPT_TRUSTED] ?: false,
+            lowPowerFpsCap = prefs[Keys.LOW_POWER_FPS_CAP] ?: 12,
+            performanceFpsCap = prefs[Keys.PERFORMANCE_FPS_CAP] ?: 30
+        )
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.airLinkDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setActiveProfileId(profileId: Long) {
+        context.airLinkDataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = profileId }
+    }
+
+    suspend fun setPowerMode(mode: PowerMode) {
+        context.airLinkDataStore.edit { it[Keys.POWER_MODE] = mode.name }
+    }
+
+    suspend fun setGestureSensitivity(value: Float) {
+        context.airLinkDataStore.edit { it[Keys.GESTURE_SENSITIVITY] = value.coerceIn(0.35f, 0.95f) }
+    }
+
+    suspend fun setGestureCooldownMs(ms: Long) {
+        context.airLinkDataStore.edit { it[Keys.GESTURE_COOLDOWN_MS] = ms.coerceIn(250L, 3000L) }
+    }
+
+    suspend fun setScrollSensitivity(value: Float) {
+        context.airLinkDataStore.edit { it[Keys.SCROLL_SENSITIVITY] = value.coerceIn(0.4f, 2.5f) }
+    }
+
+    suspend fun setPointerSpeed(value: Float) {
+        context.airLinkDataStore.edit { it[Keys.POINTER_SPEED] = value.coerceIn(0.5f, 3.0f) }
+    }
+
+    suspend fun setDiagnosticOverlay(enabled: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.DIAGNOSTIC_OVERLAY] = enabled }
+    }
+
+    suspend fun setShowAirPointer(enabled: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.SHOW_AIR_POINTER] = enabled }
+    }
+
+    suspend fun setAutoAcceptTrusted(enabled: Boolean) {
+        context.airLinkDataStore.edit { it[Keys.AUTO_ACCEPT_TRUSTED] = enabled }
+    }
+}

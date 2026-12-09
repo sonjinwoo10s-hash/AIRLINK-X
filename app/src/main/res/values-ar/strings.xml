@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">AirLink X</string>
+    <string name="accessibility_service_label">تحكم AirLink X بالإيماءات</string>
+    <string name="accessibility_service_description">خدمة اختيارية لتنفيذ التمرير والنقر عبر إيماءات الهواء خارج التطبيق. لا تقرأ محتوى الشاشة أو كلمات المرور.</string>
+    <string name="channel_screen_capture">التقاط شاشة Air Screen</string>
+    <string name="channel_transfer">نقل الملفات Air Transfer</string>
+    <string name="notification_screen_title">التقاط الشاشة قيد التشغيل</string>
+    <string name="notification_screen_body">جلسة التقاط أو تسجيل الشاشة نشطة. اضغط إيقاف للإنهاء.</string>
+    <string name="notification_transfer_title">نقل ملفات AirLink X</string>
+    <string name="action_stop">إيقاف</string>
+</resources>

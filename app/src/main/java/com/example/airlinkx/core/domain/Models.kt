@@ -1,0 +1,365 @@
+package com.example.airlinkx.core.domain
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class AppLanguage(val code: String, val displayName: String) {
+    ENGLISH("en", "English"),
+    ARABIC("ar", "العربية")
+}
+
+@Serializable
+enum class PowerMode {
+    LOW_POWER,
+    BALANCED,
+    PERFORMANCE
+}
+
+@Serializable
+enum class GestureType(val isDynamic: Boolean = false) {
+    NONE(false),
+    OPEN_PALM(false),
+    CLOSED_FIST(false),
+    PINCH(false),
+    TWO_FINGER(false),
+    THREE_FINGER(false),
+    SWIPE_LEFT(true),
+    SWIPE_RIGHT(true),
+    SWIPE_UP(true),
+    SWIPE_DOWN(true),
+    AIR_PRESS(true),
+    GRAB(true),
+    RELEASE(true),
+    HOLD(true),
+    MOVE(true),
+    GRABSHOT_SEQUENCE(true),
+    AIR_TRANSFER_SEQUENCE(true)
+}
+
+@Serializable
+enum class GestureLifecycleState {
+    IDLE,
+    BEGINNING,
+    HELD,
+    CHANGING,
+    ENDED,
+    LOST
+}
+
+@Serializable
+enum class PalmDirection {
+    UNKNOWN,
+    FACING_CAMERA,
+    AWAY_FROM_CAMERA,
+    LEFT,
+    RIGHT,
+    UP,
+    DOWN
+}
+
+@Serializable
+enum class HandednessType {
+    UNKNOWN,
+    LEFT,
+    RIGHT
+}
+
+@Serializable
+data class HandLandmarkPoint(
+    val index: Int,
+    val x: Float,
+    val y: Float,
+    val z: Float
+)
+
+@Serializable
+data class FingerMetrics(
+    val thumbExtended: Boolean = false,
+    val indexExtended: Boolean = false,
+    val middleExtended: Boolean = false,
+    val ringExtended: Boolean = false,
+    val pinkyExtended: Boolean = false,
+    val pinchDistance: Float = 1f,
+    val palmSpan: Float = 0f,
+    val palmCenterX: Float = 0.5f,
+    val palmCenterY: Float = 0.5f,
+    val palmDirection: PalmDirection = PalmDirection.UNKNOWN
+) {
+    val extendedCount: Int
+        get() = listOf(thumbExtended, indexExtended, middleExtended, ringExtended, pinkyExtended).count { it }
+}
+
+@Serializable
+data class HandTrackingFrame(
+    val timestampMs: Long,
+    val landmarks: List<HandLandmarkPoint>,
+    val handedness: HandednessType,
+    val handConfidence: Float,
+    val gesture: GestureType,
+    val gestureConfidence: Float,
+    val lifecycleState: GestureLifecycleState,
+    val fingerMetrics: FingerMetrics,
+    val velocityX: Float = 0f,
+    val velocityY: Float = 0f,
+    val scaleDelta: Float = 0f,
+    val sequenceProgress: String = "",
+    val pointerX: Float = 0.5f,
+    val pointerY: Float = 0.5f,
+    val isPinching: Boolean = false
+)
+
+@Serializable
+data class VisionDiagnostics(
+    val isCameraActive: Boolean = false,
+    val modelReady: Boolean = false,
+    val modelDownloading: Boolean = false,
+    val modelDownloadProgress: Float = 0f,
+    val modelError: String? = null,
+    val fps: Float = 0f,
+    val latencyMs: Long = 0L,
+    val detectedHandCount: Int = 0,
+    val trackingState: GestureLifecycleState = GestureLifecycleState.IDLE,
+    val currentGesture: GestureType = GestureType.NONE,
+    val confidence: Float = 0f,
+    val handedness: HandednessType = HandednessType.UNKNOWN,
+    val lastError: String? = null,
+    val usingLowPowerThrottle: Boolean = false
+)
+
+@Serializable
+enum class ActionCategory {
+    MEDIA,
+    NAVIGATION,
+    SCREENSHOT,
+    TRANSFER,
+    POINTER,
+    CUSTOM
+}
+
+@Serializable
+enum class AirActionType(val category: ActionCategory) {
+    NONE(ActionCategory.CUSTOM),
+    MEDIA_PLAY(ActionCategory.MEDIA),
+    MEDIA_PAUSE(ActionCategory.MEDIA),
+    MEDIA_TOGGLE_PLAY_PAUSE(ActionCategory.MEDIA),
+    MEDIA_NEXT_TRACK(ActionCategory.MEDIA),
+    MEDIA_PREVIOUS_TRACK(ActionCategory.MEDIA),
+    MEDIA_VOLUME_UP(ActionCategory.MEDIA),
+    MEDIA_VOLUME_DOWN(ActionCategory.MEDIA),
+    NAV_BACK(ActionCategory.NAVIGATION),
+    NAV_SCROLL_UP(ActionCategory.NAVIGATION),
+    NAV_SCROLL_DOWN(ActionCategory.NAVIGATION),
+    NAV_SCROLL_LEFT(ActionCategory.NAVIGATION),
+    NAV_SCROLL_RIGHT(ActionCategory.NAVIGATION),
+    NAV_NEXT_PAGE(ActionCategory.NAVIGATION),
+    NAV_PREVIOUS_PAGE(ActionCategory.NAVIGATION),
+    SCREEN_START_CAPTURE(ActionCategory.SCREENSHOT),
+    SCREEN_PREVIEW(ActionCategory.SCREENSHOT),
+    SCREEN_SAVE_LATEST(ActionCategory.SCREENSHOT),
+    SCREEN_SHARE_LATEST(ActionCategory.SCREENSHOT),
+    SCREEN_CANCEL_CAPTURE(ActionCategory.SCREENSHOT),
+    TRANSFER_GRAB_CONTENT(ActionCategory.TRANSFER),
+    TRANSFER_SELECT_RECEIVER(ActionCategory.TRANSFER),
+    TRANSFER_START(ActionCategory.TRANSFER),
+    TRANSFER_PAUSE(ActionCategory.TRANSFER),
+    TRANSFER_RESUME(ActionCategory.TRANSFER),
+    TRANSFER_CANCEL(ActionCategory.TRANSFER),
+    POINTER_MOVE(ActionCategory.POINTER),
+    POINTER_CLICK(ActionCategory.POINTER),
+    POINTER_LONG_PRESS(ActionCategory.POINTER),
+    POINTER_DRAG_DROP(ActionCategory.POINTER),
+    CUSTOM_LAUNCH_APP(ActionCategory.CUSTOM),
+    CUSTOM_INTERNAL_COMMAND(ActionCategory.CUSTOM),
+    CUSTOM_MULTI_SEQUENCE(ActionCategory.CUSTOM)
+}
+
+@Serializable
+enum class ProfileType {
+    HUAWEI_COMPATIBILITY,
+    SCREENSHOT_CONTROL,
+    FILE_TRANSFER,
+    MEDIA_CONTROL,
+    PRESENTATION_CONTROL,
+    ACCESSIBILITY_CONTROL,
+    CUSTOM
+}
+
+@Serializable
+data class GestureRuleConfig(
+    val id: Long = 0,
+    val profileId: Long = 1,
+    val gesture: GestureType,
+    val primaryAction: AirActionType,
+    val secondaryAction: AirActionType = AirActionType.NONE,
+    val holdAction: AirActionType = AirActionType.NONE,
+    val releaseAction: AirActionType = AirActionType.NONE,
+    val doubleTriggerEnabled: Boolean = false,
+    val cooldownMs: Long = 900L,
+    val sensitivity: Float = 0.72f,
+    val requiresConfirmation: Boolean = false,
+    val enabled: Boolean = true,
+    val customPackageName: String = "",
+    val customCommand: String = ""
+)
+
+@Serializable
+data class GestureProfileBundle(
+    val id: Long = 0,
+    val name: String,
+    val type: ProfileType,
+    val description: String,
+    val isBuiltIn: Boolean = false,
+    val rules: List<GestureRuleConfig> = emptyList()
+)
+
+@Serializable
+enum class TransportChannel {
+    LAN_TCP,
+    BROWSER_HTTP,
+    WIFI_DIRECT,
+    BLUETOOTH,
+    WEBRTC_RELAY
+}
+
+@Serializable
+enum class TransferStatus {
+    QUEUED,
+    AWAITING_APPROVAL,
+    TRANSFERRING,
+    PAUSED,
+    VERIFYING,
+    COMPLETED,
+    FAILED,
+    CANCELED
+}
+
+@Serializable
+enum class TransferDirection {
+    OUTGOING,
+    INCOMING
+}
+
+@Serializable
+data class TransferItem(
+    val id: String,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val bytesTransferred: Long = 0L,
+    val sha256Expected: String = "",
+    val sha256Verified: String = "",
+    val status: TransferStatus = TransferStatus.QUEUED,
+    val direction: TransferDirection = TransferDirection.OUTGOING,
+    val channel: TransportChannel = TransportChannel.LAN_TCP,
+    val peerName: String = "",
+    val peerAddress: String = "",
+    val speedBytesPerSec: Long = 0L,
+    val etaSeconds: Long = 0L,
+    val localUriOrPath: String = "",
+    val errorMessage: String? = null,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class DiscoveredPeer(
+    val id: String,
+    val displayName: String,
+    val hostAddress: String,
+    val port: Int,
+    val channel: TransportChannel,
+    val isTrusted: Boolean = false,
+    val isConnected: Boolean = false,
+    val lastSeenMs: Long = System.currentTimeMillis(),
+    val devicePlatform: String = "Android"
+)
+
+@Serializable
+data class PairingSession(
+    val sessionId: String,
+    val pinCode: String,
+    val token: String,
+    val hostIp: String,
+    val port: Int,
+    val createdAtMs: Long,
+    val expiresAtMs: Long,
+    val deviceName: String,
+    val failedAttempts: Int = 0
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs > expiresAtMs
+}
+
+@Serializable
+enum class CapabilityLevel {
+    SUPPORTED,
+    PARTIALLY_SUPPORTED,
+    UNAVAILABLE
+}
+
+@Serializable
+data class CapabilityItem(
+    val key: String,
+    val titleEn: String,
+    val titleAr: String,
+    val level: CapabilityLevel,
+    val detailEn: String,
+    val detailAr: String
+)
+
+@Serializable
+data class DeviceCapabilitiesReport(
+    val deviceManufacturer: String,
+    val deviceModel: String,
+    val androidVersion: String,
+    val apiLevel: Int,
+    val harmonyOsInfo: String?,
+    val frontCameraAvailable: Boolean,
+    val cameraResolutions: List<String>,
+    val cameraFpsRanges: List<String>,
+    val networkInterfaces: List<String>,
+    val wifiDirectSupported: Boolean,
+    val wifiAwareSupported: Boolean,
+    val bluetoothSupported: Boolean,
+    val bleSupported: Boolean,
+    val videoCodecs: List<String>,
+    val availableStorageBytes: Long,
+    val totalStorageBytes: Long,
+    val screenWidthPx: Int,
+    val screenHeightPx: Int,
+    val densityDpi: Int,
+    val items: List<CapabilityItem>
+)
+
+@Serializable
+enum class FeatureHonestyStatus {
+    IMPLEMENTED_AND_TESTED,
+    IMPLEMENTED_PHYSICAL_DEVICE_TEST_REQUIRED,
+    IMPLEMENTED_WITH_PLATFORM_LIMITATIONS,
+    NOT_SUPPORTED_BY_AVAILABLE_PLATFORM,
+    NOT_IMPLEMENTED
+}
+
+@Serializable
+data class FeatureStatusEntry(
+    val featureNameEn: String,
+    val featureNameAr: String,
+    val status: FeatureHonestyStatus,
+    val summaryEn: String,
+    val summaryAr: String
+)
+
+@Serializable
+data class UserPreferencesState(
+    val language: AppLanguage = AppLanguage.ENGLISH,
+    val onboardingCompleted: Boolean = false,
+    val activeProfileId: Long = 1L,
+    val powerMode: PowerMode = PowerMode.BALANCED,
+    val gestureSensitivity: Float = 0.72f,
+    val gestureCooldownMs: Long = 900L,
+    val scrollSensitivity: Float = 1.0f,
+    val pointerSpeed: Float = 1.25f,
+    val showDiagnosticOverlay: Boolean = true,
+    val showAirPointer: Boolean = true,
+    val autoAcceptTrustedDevices: Boolean = false,
+    val lowPowerFpsCap: Int = 12,
+    val performanceFpsCap: Int = 30
+)

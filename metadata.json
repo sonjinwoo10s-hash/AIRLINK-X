@@ -1,0 +1,6 @@
+{
+  "name": "AirLink X",
+  "description": "Real-time hand gesture recognition, Air Screen workspace, Air Pointer, and secure local/browser file transfer platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

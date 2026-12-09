@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AIRLINK X — Cross-Network WebRTC Receiver</title>
+  <style>
+    body { margin:0; font-family: system-ui, sans-serif; background:#060D1B; color:#F8FAFC; }
+    .box { max-width:680px; margin:32px auto; padding:24px; background:#0B162C; border:1px solid #233E6B; border-radius:16px; }
+    h1 { color:#22D3EE; margin-top:0; }
+    input, button { padding:10px 14px; border-radius:10px; border:1px solid #233E6B; font-size:14px; }
+    input { background:#060D1B; color:#F8FAFC; }
+    button { background:#22D3EE; color:#060D1B; font-weight:700; cursor:pointer; border:none; }
+    pre { background:#060D1B; padding:12px; border-radius:10px; overflow:auto; font-size:12px; color:#38BDF8; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>AIRLINK X • WebRTC Browser Receiver</h1>
+    <p>Enter the session room ID from your AirLink X device to establish a peer-to-peer WebRTC DataChannel.</p>
+    <input id="room" placeholder="Pairing Room ID" />
+    <button onclick="connectRoom()">Connect</button>
+    <pre id="log">Ready.</pre>
+  </div>
+  <script>
+    const log = (m) => { document.getElementById('log').textContent += '\n' + m; };
+    function connectRoom() {
+      const room = document.getElementById('room').value.trim();
+      if (!room) return;
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProto}//${location.host}`);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'join', room }));
+        log('Joined signaling room: ' + room);
+      };
+      ws.onmessage = (e) => log('Signal: ' + e.data);
+      ws.onerror = () => log('WebSocket connection failed.');
+    }
+  </script>
+</body>
+</html>

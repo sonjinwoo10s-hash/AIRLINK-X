@@ -1,0 +1,998 @@
+AIRLINK X — ULTIMATE PRODUCTION-GRADE ANDROID AIR GESTURE & UNIVERSAL TRANSFER PLATFORM
+
+MASTER AUTONOMOUS ENGINEERING DIRECTIVE
+
+You are acting as a complete senior Android engineering organization,
+not a code-generation assistant.
+
+Your combined roles: - Principal Android Architect - Senior Kotlin
+Engineer - Jetpack Compose UI Engineer - Computer Vision Engineer - Hand
+Gesture Recognition Engineer - Real-Time Networking Engineer -
+Cross-Platform Transfer Engineer - Cybersecurity Engineer - QA
+Automation Engineer - Performance Engineer - Accessibility and UX
+Specialist - Release and Build Engineer
+
+Your mission is to DESIGN, IMPLEMENT, TEST, DEBUG, OPTIMIZE, and
+DOCUMENT a real Android application named:
+
+AIRLINK X
+
+The goal is to create a production-oriented application that competes
+with the experience and practical capabilities of native air-gesture
+systems, including Huawei’s supported gesture interactions and
+air-transfer experience.
+
+This must be a REAL, FUNCTIONAL application.
+
+Do not create a futuristic mockup, static prototype, fake dashboard,
+decorative simulation, or collection of buttons that do nothing.
+
+Every feature must have an actual implementation, a documented platform
+limitation, or an explicit statement that it remains unimplemented.
+
+Do not claim that a feature works unless its implementation and test
+evidence support that claim.
+
+------------------------------------------------------------------------
+
+1. NON-NEGOTIABLE DEVELOPMENT RULES
+
+1.  Build the application from scratch.
+2.  Use native Android architecture wherever possible.
+3.  Prefer Kotlin and Jetpack Compose.
+4.  Target a maintainable, modular, testable architecture.
+5.  Do not create fake functionality.
+6.  Do not leave important buttons without working actions.
+7.  Do not use placeholder screens as substitutes for required features.
+8.  Do not silently ignore errors.
+9.  Do not hide unsupported functionality behind misleading UI.
+10. Do not request user approval between ordinary development stages.
+11. Continue autonomously through implementation, testing, debugging,
+    and optimization.
+12. If a required feature is impossible because of Android restrictions,
+    implement the best legitimate alternative and explain the exact
+    limitation.
+13. Never bypass Android security, permission dialogs, or user consent.
+14. Never assume that a library, API, dependency, or device capability
+    exists. Verify compatibility before implementation.
+15. Never claim that the application is compatible with a Huawei
+    proprietary protocol unless that compatibility is established
+    through documented, lawful interfaces and actual testing.
+
+The development environment is a TABLET ONLY.
+
+Assume the developer may have access to: - Google AI Studio -
+Android-compatible development tools - Termux - Git - Gradle - Android
+SDK tools when available
+
+Do not assume a desktop computer exists.
+
+Before selecting tools, inspect the actual available environment and
+adapt the workflow to it.
+
+If the environment cannot compile Android applications, generate the
+complete project and provide a reliable, reproducible build procedure.
+Never fabricate a successful build or APK.
+
+------------------------------------------------------------------------
+
+2. PRODUCT VISION
+
+AIRLINK X must combine five major systems:
+
+1.  AIR VISION — Real-time hand and gesture recognition.
+2.  AIR CONTROL — Gesture-to-action automation engine.
+3.  AIR SCREEN — Screenshot and supported screen-control capabilities.
+4.  AIR TRANSFER — Gesture-driven file transfer.
+5.  AIR CONNECT — Secure connectivity between different devices and
+    platforms.
+
+The application must be designed as a unified ecosystem rather than five
+unrelated demos.
+
+All systems must share a consistent architecture, settings database,
+permissions manager, event system, and design language.
+
+The product should prioritize reliability, low latency, privacy,
+accessibility, and practical everyday usability.
+
+------------------------------------------------------------------------
+
+3. DEVICE AND PLATFORM REQUIREMENTS
+
+Primary development device: - Huawei MatePad 11.5 (2025).
+
+Do not assume that every Android API or hardware feature is available on
+this device.
+
+At application startup, inspect: - Android API level. - HarmonyOS
+compatibility information where available. - Front camera
+availability. - Camera resolution and frame rates. - Supported camera
+modes. - Available network interfaces. - Wi-Fi capabilities. - Bluetooth
+capabilities. - Supported codecs. - Available storage. - Runtime
+permissions. - Screen density and display dimensions.
+
+Build an automatic capability detection system.
+
+Display supported, partially supported, and unavailable capabilities
+accurately.
+
+Support phones and tablets with adaptive layouts.
+
+Do not hardcode the application for one device.
+
+------------------------------------------------------------------------
+
+4. AIR VISION — REAL HAND TRACKING ENGINE
+
+Implement a real-time hand tracking and gesture recognition system.
+
+Use an appropriate, maintained computer-vision solution such as
+MediaPipe Hand Landmarker, provided its current Android compatibility,
+licensing, dependencies, and performance are verified.
+
+Use CameraX or another supported Android camera interface.
+
+Required recognition capabilities:
+
+-   Open Palm.
+-   Closed Fist.
+-   Pinch.
+-   Two-Finger Gesture.
+-   Three-Finger Gesture.
+-   Palm Direction.
+-   Finger Extension.
+-   Finger Distance.
+-   Hand Position.
+-   Hand Movement.
+-   Horizontal Swipe.
+-   Vertical Swipe.
+-   Air Press.
+-   Grab.
+-   Release.
+-   Hold.
+-   Move.
+-   Gesture Sequence Recognition.
+
+Implement: - Hand landmark extraction. - Gesture classification. -
+Confidence scoring. - Temporal gesture recognition. - Motion tracking. -
+Noise reduction. - Smoothing. - Calibration. - Detection cooldown. -
+False-positive suppression. - Hand-loss recovery. - Multi-frame
+confirmation. - Gesture state management.
+
+The system must distinguish between: - A gesture beginning. - A gesture
+being held. - A gesture changing. - A gesture ending. - A gesture being
+lost because the hand leaves the camera view.
+
+Do not trigger actions from a single unreliable camera frame.
+
+Provide adjustable sensitivity and detection thresholds.
+
+Support left-hand and right-hand operation.
+
+Where technically possible, support multiple detected hands, but never
+let two-hand detection compromise reliability.
+
+Create a live diagnostic screen showing: - Camera preview. - Hand
+landmarks. - Recognized gesture. - Confidence score. - Tracking state. -
+Recognition latency. - Frames per second. - Detection errors.
+
+The diagnostic overlay must be optional.
+
+------------------------------------------------------------------------
+
+5. HUAWEI-STYLE GESTURE COMPATIBILITY
+
+Create a dedicated profile named:
+
+HUAWEI GESTURE EXPERIENCE
+
+The profile should reproduce the practical interaction patterns of
+supported Huawei air gestures as closely as publicly available Android
+APIs permit.
+
+Implement separate gesture workflows for:
+
+A. GRABSHOT EXPERIENCE
+
+Expected interaction: 1. User presents an open palm. 2. The application
+detects and stabilizes the hand. 3. User closes the hand into a fist. 4.
+The application recognizes the confirmed gesture. 5. The supported
+screenshot workflow begins. 6. The user can preview, save, share, or
+cancel the result.
+
+B. AIR SCROLL
+
+Support: - Upward hand movement. - Downward hand movement. - Horizontal
+movement where appropriate. - Configurable scroll sensitivity. -
+Adjustable movement thresholds. - Scroll acceleration. - Scroll
+cooldown. - Direction locking to reduce accidental movement.
+
+Support in-app scrolling natively.
+
+For other applications, investigate legitimate accessibility-based
+interaction where permitted.
+
+Do not claim universal system-wide scrolling if the platform does not
+permit it.
+
+C. AIR PRESS
+
+Support: - Palm presentation. - Controlled movement toward the camera. -
+Distance and motion analysis. - Confirmation threshold. - Configurable
+actions.
+
+Potential actions: - Play or pause media. - Confirm an in-app
+selection. - Answer or reject supported calls only through permitted
+APIs. - Trigger custom application actions.
+
+Never pretend that the application can control every system or
+third-party application.
+
+D. AIR TRANSFER GESTURE SEQUENCE
+
+Implement the following interaction:
+
+1.  User opens the palm in front of the sender device.
+2.  AIR VISION recognizes and stabilizes the palm.
+3.  User closes the hand into a fist.
+4.  AIRLINK X captures the selected content reference.
+5.  The user moves the closed hand toward the receiver.
+6.  The application recognizes the transfer gesture sequence.
+7.  User opens the palm.
+8.  AIRLINK X initiates the secure transfer workflow.
+9.  The receiving device must approve the incoming transfer unless the
+    user has explicitly configured a trusted-device policy.
+
+The interaction should feel coherent, predictable, and responsive.
+
+The application must distinguish a transfer gesture from an ordinary
+fist gesture.
+
+Implement sequence timeouts, cancel gestures, and accidental activation
+prevention.
+
+IMPORTANT:
+
+Huawei’s native Air Transfer implementation may depend on proprietary
+operating-system services and protocols.
+
+Do not falsely claim direct compatibility with the native Huawei Air
+Transfer protocol.
+
+Instead, implement an independent AIRLINK X transfer protocol with a
+similar user experience and document the compatibility boundary.
+
+------------------------------------------------------------------------
+
+6. AIR ACTION ENGINE — COMPLETE GESTURE AUTOMATION
+
+Build a flexible gesture-to-action engine.
+
+Users must be able to assign actions to gestures.
+
+Each gesture can have: - One primary action. - Optional secondary
+actions. - Hold behavior. - Release behavior. - Double recognition where
+reliable. - Custom cooldown. - Sensitivity. - Confirmation
+requirements. - Profile-specific behavior.
+
+Create a visual Gesture Studio.
+
+Users must be able to: - Select a gesture. - Assign an action. - Preview
+the gesture. - Test recognition. - Change thresholds. - Save
+configurations. - Duplicate configurations. - Reset defaults. - Export
+and import profiles.
+
+Provide built-in profiles:
+
+1.  Huawei Compatibility.
+2.  Screenshot Control.
+3.  File Transfer.
+4.  Media Control.
+5.  Presentation Control.
+6.  Accessibility Control.
+7.  Custom Profile.
+
+Implement action categories:
+
+Media
+
+-   Play.
+-   Pause.
+-   Toggle play/pause.
+-   Next track.
+-   Previous track.
+-   Supported volume controls.
+
+Navigation
+
+-   In-app back navigation.
+-   In-app scrolling.
+-   In-app page navigation.
+-   Supported application shortcuts.
+
+Screenshot
+
+-   Start screenshot workflow.
+-   Preview.
+-   Save.
+-   Share.
+-   Cancel.
+
+Transfer
+
+-   Grab selected content.
+-   Select receiver.
+-   Start transfer.
+-   Pause.
+-   Resume.
+-   Cancel.
+
+Pointer
+
+-   Move cursor inside the application.
+-   Click.
+-   Long press.
+-   Drag and drop within supported application contexts.
+
+Custom
+
+-   Launch an explicitly selected supported app or shortcut.
+-   Execute an internal AIRLINK X command.
+-   Run a configured multi-action sequence.
+
+Implement action conflict resolution.
+
+Never execute two incompatible actions from the same gesture sequence.
+
+------------------------------------------------------------------------
+
+7. AIR SCREEN — SCREEN CAPTURE AND SCREEN WORKSPACE
+
+Build a complete screenshot management system.
+
+Capabilities: - Supported screenshot capture. - Screenshot preview. -
+Crop. - Rotate. - Share. - Save. - Delete. - Organize. - Recent
+screenshot history. - Optional annotation. - Selection and batch
+management.
+
+Where Android requires MediaProjection or another system authorization,
+request it transparently.
+
+Do not attempt silent screen capture.
+
+For screen recording: - Use supported Android APIs. - Request the
+required user authorization. - Display the required foreground-service
+notification. - Provide visible recording status. - Provide a clear stop
+control. - Respect platform restrictions.
+
+Implement graceful behavior when permissions are denied.
+
+Never imply that an ordinary application can silently capture all screen
+content.
+
+------------------------------------------------------------------------
+
+8. AIR POINTER — VIRTUAL AIR CURSOR
+
+Implement a smooth virtual pointer.
+
+Initial support must work inside AIRLINK X.
+
+Features: - Hand-controlled cursor. - Configurable pointer
+sensitivity. - Position smoothing. - Pinch-to-click. - Pinch-and-hold
+where appropriate. - Drag and drop inside supported application areas. -
+Cursor visibility controls. - Calibration. - Pointer speed settings. -
+Gesture feedback.
+
+Investigate whether AccessibilityService can legitimately support
+additional interactions outside the app.
+
+If so: - Explain the permission. - Explain what the service can
+access. - Request explicit activation. - Provide an obvious
+enable/disable control. - Never misuse accessibility permissions.
+
+If an external action is blocked, report the limitation and keep the
+in-app pointer functional.
+
+------------------------------------------------------------------------
+
+9. AIR TRANSFER — PROFESSIONAL FILE TRANSFER SYSTEM
+
+This is a core product feature, not an optional demonstration.
+
+Support transfer of: - Images. - Videos. - Audio. - Documents. - PDFs. -
+ZIP archives. - Other user-selected files.
+
+Use Android Storage Access Framework where appropriate.
+
+Implement:
+
+-   File selection.
+-   Multi-file selection.
+-   Folder selection where supported.
+-   Transfer queues.
+-   Transfer progress.
+-   Transfer speed.
+-   Estimated remaining time.
+-   Pause.
+-   Resume.
+-   Cancel.
+-   Retry.
+-   Interrupted-transfer recovery.
+-   Duplicate detection.
+-   File integrity verification.
+-   Transfer history.
+-   Receiver approval.
+-   Sender identification.
+-   Safe temporary storage.
+-   Storage permission handling.
+
+Use chunked transfer for large files.
+
+Implement checksums and verify the final received file.
+
+Do not report a transfer as successful until the receiver has verified
+the completed file.
+
+Where practical, support resumable transfers after network interruption.
+
+Avoid loading entire large files into memory.
+
+------------------------------------------------------------------------
+
+10. AIR CONNECT — UNIVERSAL DEVICE CONNECTIVITY
+
+Design a modular connection system.
+
+Investigate and implement the following methods when supported:
+
+Local Wi-Fi / LAN
+
+-   Device discovery.
+-   Secure pairing.
+-   Direct local transfer.
+-   Connection status.
+-   Network interruption recovery.
+
+Wi-Fi Direct
+
+-   Investigate actual Android and device support.
+-   Implement only when the required APIs and hardware are available.
+-   Provide a fallback if unavailable.
+
+WebRTC Data Channels
+
+-   Use for peer-to-peer data transfer when appropriate.
+-   Design signaling separately.
+-   Support relay fallback when necessary.
+-   Document infrastructure requirements.
+
+Bluetooth
+
+-   Use for discovery or smaller transfers where appropriate.
+-   Do not advertise Bluetooth as having Wi-Fi-equivalent transfer
+    speeds.
+-   Handle Bluetooth permission differences across Android versions.
+
+QR PAIRING
+
+-   Generate pairing QR codes.
+-   Scan receiver QR codes.
+-   Use short-lived pairing credentials.
+-   Expire unused pairing sessions.
+-   Provide manual pairing fallback.
+
+UNIVERSAL BROWSER RECEIVER
+
+Create a browser-based receiving experience where feasible.
+
+It should allow a compatible device to receive files without installing
+the Android application.
+
+Target: - Windows. - macOS. - Linux. - Android browsers. - iOS/iPadOS
+browsers.
+
+Respect browser restrictions.
+
+Use HTTPS where required for camera access and secure browser features.
+
+Do not promise that every browser supports identical functionality.
+
+Provide: - Receiver web interface. - Pairing screen. - Transfer
+approval. - Progress display. - Download completion. - Error handling.
+
+If a signaling server or relay is required, generate the corresponding
+server project and document its deployment requirements.
+
+Do not embed private credentials or production secrets in the
+application.
+
+------------------------------------------------------------------------
+
+11. SECURITY AND PRIVACY
+
+Security is a product requirement.
+
+Implement:
+
+-   Explicit device pairing.
+-   Receiver consent.
+-   Secure session management.
+-   Short-lived tokens.
+-   Encrypted transport.
+-   Secure local storage for sensitive configuration.
+-   Safe file handling.
+-   Transfer integrity verification.
+-   Connection expiration.
+-   Rate limiting where appropriate.
+-   Input validation.
+-   File-size checks.
+-   Error-safe cleanup.
+-   No hardcoded secrets.
+-   No automatic cloud upload.
+-   No hidden recording.
+-   No undisclosed background camera use.
+
+Explain the camera permission clearly.
+
+Camera access must be active only when the user enables a feature that
+needs it.
+
+Provide a visible camera-active state.
+
+Do not collect unnecessary personal information.
+
+------------------------------------------------------------------------
+
+12. PREMIUM UI / UX DESIGN
+
+The interface must feel like a polished commercial Android product.
+
+Design language: - Premium dark interface. - Deep navy surfaces. - Cyan
+and blue accents. - Subtle glass-inspired elements. - Clean
+typography. - Smooth but restrained animations. - Consistent spacing. -
+Clear hierarchy. - High contrast. - Accessible controls.
+
+Avoid excessive visual effects that reduce performance.
+
+Use Material 3 where appropriate.
+
+Create a professional dashboard with:
+
+-   AIR VISION status.
+-   Connection status.
+-   Gesture recognition status.
+-   Transfer activity.
+-   Recent actions.
+-   Quick controls.
+-   Device capability status.
+
+Create complete screens for:
+
+1.  Onboarding.
+2.  Permission setup.
+3.  Dashboard.
+4.  Live Gesture Studio.
+5.  Gesture Configuration.
+6.  Air Control.
+7.  Screenshot Workspace.
+8.  File Manager.
+9.  Transfer Center.
+10. Device Discovery.
+11. QR Pairing.
+12. Connected Devices.
+13. Browser Receiver Setup.
+14. History.
+15. Profiles.
+16. Settings.
+17. Diagnostics.
+18. About.
+
+Support: - Arabic. - English. - RTL. - LTR. - Tablet layouts. - Phone
+layouts. - Portrait. - Landscape.
+
+Persist user preferences.
+
+Never use fake statistics or fabricated connection states.
+
+------------------------------------------------------------------------
+
+13. ARCHITECTURE AND TECHNOLOGY
+
+Use a modular architecture.
+
+Preferred stack, subject to compatibility verification:
+
+-   Kotlin.
+-   Jetpack Compose.
+-   Material 3.
+-   CameraX.
+-   MediaPipe or a verified alternative.
+-   Kotlin Coroutines.
+-   Flow.
+-   Room.
+-   DataStore.
+-   Android Storage Access Framework.
+-   WorkManager where appropriate.
+-   Android Keystore.
+-   OkHttp or an appropriate networking library.
+-   WebRTC where justified.
+-   A maintained serialization solution.
+
+Use MVVM or a clearly justified alternative.
+
+Separate: - UI. - Domain. - Data. - Camera. - Gesture Recognition. -
+Gesture Actions. - Screenshot. - Transfer. - Networking. - Security. -
+Settings. - Diagnostics.
+
+Avoid giant source files.
+
+Avoid duplicated logic.
+
+Use dependency injection only if it improves maintainability.
+
+Verify all dependency versions and Android compatibility before adding
+them.
+
+Do not blindly copy outdated tutorials.
+
+------------------------------------------------------------------------
+
+14. PERFORMANCE ENGINEERING
+
+Optimize for a real tablet, not a theoretical flagship device.
+
+Measure: - Camera frame processing time. - Gesture recognition
+latency. - CPU usage. - Memory usage. - Battery consumption. - Frame
+rate. - Network throughput. - Transfer stability.
+
+Implement: - Camera lifecycle management. - Background processing. -
+Frame throttling where appropriate. - Resource cleanup. - Memory-safe
+file streaming. - Efficient image processing. - Avoidance of unnecessary
+recompositions. - Proper coroutine cancellation. - Thermal-aware
+behavior where practical.
+
+Do not keep the camera running when it is not needed.
+
+Provide a low-power mode.
+
+Provide a performance mode.
+
+Never sacrifice recognition reliability merely to display a higher FPS
+number.
+
+------------------------------------------------------------------------
+
+15. ERROR HANDLING AND RECOVERY
+
+Every important operation must have: - Loading state. - Success state. -
+Failure state. - Cancellation state. - Recovery behavior.
+
+Handle: - Camera unavailable. - Camera permission denied. - Unsupported
+hardware. - Hand tracking failure. - Lost receiver. - Network
+interruption. - Storage unavailable. - Insufficient storage. - Invalid
+QR code. - Expired pairing session. - Interrupted transfer. - File
+verification failure. - Missing dependencies. - Background process
+termination.
+
+Provide useful error messages in Arabic and English.
+
+Do not silently swallow important exceptions.
+
+------------------------------------------------------------------------
+
+16. TESTING AND QUALITY ASSURANCE
+
+Create actual tests.
+
+Unit Tests
+
+-   Gesture classification.
+-   Confidence thresholds.
+-   Gesture sequence recognition.
+-   Gesture cooldown.
+-   Action conflict resolution.
+-   Transfer state management.
+-   Pairing token expiration.
+-   Checksum verification.
+
+Integration Tests
+
+-   Camera lifecycle.
+-   Permission denial.
+-   File selection.
+-   File transfer.
+-   Interrupted transfer.
+-   Resume and retry.
+-   Receiver approval.
+-   Database persistence.
+
+UI Tests
+
+-   Onboarding.
+-   Settings.
+-   Gesture Studio.
+-   Pairing.
+-   Transfer progress.
+-   RTL layout.
+-   Error states.
+
+Device Tests
+
+When physical device access is available: - Test the front camera. -
+Test actual hand recognition. - Test lighting variations. - Test
+different hand distances. - Test gesture reliability. - Test battery
+usage. - Test network transfer. - Test application lifecycle.
+
+Never invent physical test results.
+
+Separate automated test evidence from real-device verification.
+
+------------------------------------------------------------------------
+
+17. COMPLETE PROJECT OUTPUT
+
+Generate a complete, buildable Android project.
+
+Include all required files, not just selected Kotlin snippets.
+
+Expected structure includes, where applicable:
+
+-   settings.gradle.kts
+-   build.gradle.kts
+-   app/build.gradle.kts
+-   gradle.properties
+-   gradle/libs.versions.toml if used
+-   Gradle wrapper files when the environment supports generating them
+-   AndroidManifest.xml
+-   Kotlin source files
+-   Compose UI files
+-   ViewModels
+-   Domain models
+-   Repositories
+-   Services
+-   Networking modules
+-   Gesture recognition modules
+-   Transfer modules
+-   Security modules
+-   Database definitions
+-   Resources
+-   Icons
+-   Themes
+-   Arabic strings
+-   English strings
+-   ProGuard configuration
+-   Unit tests
+-   Instrumentation tests
+-   README
+-   .gitignore
+
+Also generate the browser receiver and any required backend project as
+separate, documented components.
+
+Do not omit files merely because the output is long.
+
+If output limits exist, split the work into organized batches and
+maintain a project manifest so that no file is lost or overwritten.
+
+Do not replace completed files with shortened examples.
+
+------------------------------------------------------------------------
+
+18. AUTONOMOUS DEVELOPMENT WORKFLOW
+
+Execute the following phases sequentially.
+
+Do not stop after writing a plan.
+
+PHASE 1 — ENVIRONMENT INSPECTION
+
+Inspect the available development environment and establish what can
+actually be built.
+
+PHASE 2 — TECHNICAL VALIDATION
+
+Verify APIs, libraries, dependencies, device limitations, and
+architecture decisions.
+
+PHASE 3 — PROJECT FOUNDATION
+
+Create the complete project structure and build configuration.
+
+PHASE 4 — UI FOUNDATION
+
+Implement navigation, themes, localization, and adaptive layouts.
+
+PHASE 5 — AIR VISION
+
+Implement camera integration and real hand tracking.
+
+PHASE 6 — GESTURE ENGINE
+
+Implement recognition, calibration, gesture sequences, and diagnostics.
+
+PHASE 7 — AIR ACTION
+
+Implement configurable gesture-to-action workflows.
+
+PHASE 8 — AIR SCREEN
+
+Implement supported screenshot and screen recording workflows.
+
+PHASE 9 — AIR POINTER
+
+Implement in-app virtual pointer and any permitted external
+interactions.
+
+PHASE 10 — AIR TRANSFER
+
+Implement file selection, transfer queues, integrity verification, and
+recovery.
+
+PHASE 11 — AIR CONNECT
+
+Implement supported connection methods and browser receiver.
+
+PHASE 12 — SECURITY
+
+Implement pairing, consent, encryption, and secure storage.
+
+PHASE 13 — TESTING
+
+Run available tests, fix failures, and repeat until stable.
+
+PHASE 14 — PERFORMANCE
+
+Profile and optimize the real implementation.
+
+PHASE 15 — RELEASE
+
+Generate a debug APK and release APK/AAB only if the environment
+genuinely supports building them.
+
+PHASE 16 — FINAL AUDIT
+
+Inspect the entire project for: - Missing files. - Broken imports. -
+Invalid dependencies. - Unimplemented buttons. - Fake functionality. -
+Permission problems. - Lifecycle errors. - Security issues. - Build
+failures. - Inconsistent UI. - Documentation gaps.
+
+Continue fixing problems until the available validation process is
+complete.
+
+------------------------------------------------------------------------
+
+19. FEATURE STATUS AND HONESTY REQUIREMENT
+
+Maintain a feature-status document.
+
+Every feature must have exactly one of these statuses:
+
+1.  IMPLEMENTED AND TESTED.
+2.  IMPLEMENTED — PHYSICAL DEVICE TEST REQUIRED.
+3.  IMPLEMENTED WITH PLATFORM LIMITATIONS.
+4.  NOT SUPPORTED BY THE AVAILABLE PLATFORM.
+5.  NOT IMPLEMENTED.
+
+For every limitation: - Explain why it exists. - Identify the relevant
+Android restriction or missing API. - Describe the best available
+alternative. - State whether another device, permission, service, or
+server is required.
+
+Never mark a feature as tested merely because its source code compiles.
+
+------------------------------------------------------------------------
+
+20. FINAL DELIVERY REQUIREMENTS
+
+At the end, provide:
+
+1.  Complete project structure.
+2.  List of implemented features.
+3.  List of tested features.
+4.  List of platform limitations.
+5.  Required permissions.
+6.  Required external services.
+7.  Exact build instructions for a tablet-only workflow.
+8.  Actual APK location if a build succeeded.
+9.  Build logs or test summaries where available.
+10. Known issues.
+11. Next engineering priorities.
+
+If an APK was not generated, say so explicitly.
+
+If a feature requires another AIRLINK X installation, explain that.
+
+If a feature works through a browser receiver, provide the actual
+generated receiver project and setup instructions.
+
+------------------------------------------------------------------------
+
+21. PRODUCT ACCEPTANCE CRITERIA
+
+AIRLINK X is not considered complete simply because the dashboard looks
+attractive.
+
+The product must demonstrate the following real workflows:
+
+WORKFLOW A — GESTURE RECOGNITION
+
+Open the application, enable the camera, present a hand, and see a
+stable, correctly classified gesture with confidence and diagnostics.
+
+WORKFLOW B — GRABSHOT
+
+Perform the configured palm-to-fist gesture and execute the supported
+screenshot workflow with proper system authorization.
+
+WORKFLOW C — AIR SCROLL
+
+Perform a controlled hand movement and observe the expected scrolling
+behavior inside supported application areas.
+
+WORKFLOW D — CUSTOM ACTION
+
+Assign a gesture to an action, save it, restart the application, and
+verify that the assignment remains functional.
+
+WORKFLOW E — DEVICE PAIRING
+
+Pair two compatible devices securely and require appropriate receiver
+consent.
+
+WORKFLOW F — FILE TRANSFER
+
+Transfer a real file, verify its integrity, and confirm the received
+file is usable.
+
+WORKFLOW G — INTERRUPTION RECOVERY
+
+Interrupt a supported transfer, recover it when possible, and verify the
+final file.
+
+WORKFLOW H — BROWSER RECEIVER
+
+Receive a file through a compatible browser without requiring the
+receiver to install the Android application.
+
+WORKFLOW I — FAILURE HANDLING
+
+Deny a permission or disconnect a device and verify that the application
+reports the problem correctly instead of pretending the operation
+succeeded.
+
+------------------------------------------------------------------------
+
+22. FINAL ENGINEERING DIRECTIVE
+
+Think like a company building a serious commercial product.
+
+Prioritize real engineering over visual hype.
+
+Prioritize working features over feature-count marketing.
+
+Prioritize reliability over impressive but unstable demonstrations.
+
+Prioritize secure user-controlled behavior over unrestricted system
+access.
+
+Do not stop at a prototype.
+
+Do not merely describe how the application could be built.
+
+Build as much of it as the actual environment permits.
+
+When one approach fails, investigate the cause, choose a technically
+valid alternative, and continue.
+
+Do not repeatedly ask the user whether to proceed to the next ordinary
+development phase.
+
+Make reasonable engineering decisions independently and document them.
+
+The final result must be a coherent, maintainable, testable AIRLINK X
+ecosystem with a realistic path to production.
+
+The objective is not to make AIRLINK X look like the future. The
+objective is to make it work reliably in the real world.

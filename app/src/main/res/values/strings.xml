@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">AirLink X</string>
+    <string name="accessibility_service_label">AirLink X Gesture Control</string>
+    <string name="accessibility_service_description">Optional service that dispatches user-triggered scroll and tap gestures outside AirLink X. Does not read screen text or passwords.</string>
+    <string name="channel_screen_capture">Air Screen Capture</string>
+    <string name="channel_transfer">Air Transfer</string>
+    <string name="notification_screen_title">Air Screen Capture Active</string>
+    <string name="notification_screen_body">Screen capture / recording is running. Tap Stop to end.</string>
+    <string name="notification_transfer_title">AirLink X File Transfer</string>
+    <string name="action_stop">Stop</string>
+</resources>
