@@ -20,9 +20,10 @@ import com.example.airlinkx.core.domain.ProfileType
         PairedDeviceEntity::class,
         ActionLogEntity::class,
         ScreenshotRecordEntity::class,
-        VoiceCommandEntity::class
+        VoiceCommandEntity::class,
+        SmartRoutineEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AirLinkDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class AirLinkDatabase : RoomDatabase() {
     abstract fun actionLogDao(): ActionLogDao
     abstract fun screenshotRecordDao(): ScreenshotRecordDao
     abstract fun voiceCommandDao(): VoiceCommandDao
+    abstract fun smartRoutineDao(): SmartRoutineDao
 
     companion object {
         @Volatile
@@ -58,13 +60,34 @@ abstract class AirLinkDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `smart_routines` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `triggerType` TEXT NOT NULL,
+                        `triggerValue` TEXT NOT NULL,
+                        `conditionType` TEXT NOT NULL,
+                        `actionSequenceJson` TEXT NOT NULL,
+                        `actionParameter` TEXT NOT NULL,
+                        `requiresConfirmation` INTEGER NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `lastTriggeredMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AirLinkDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AirLinkDatabase::class.java,
                     "airlinkx.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
         }
     }

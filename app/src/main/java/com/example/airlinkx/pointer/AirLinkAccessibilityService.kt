@@ -6,10 +6,13 @@ import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 
 /**
- * Optional, user-activated AccessibilityService that enables Air Scroll and Air Pointer tap
- * outside AirLink X where Android permits. Does NOT retrieve window text or sensitive content.
+ * Optional, user-activated AccessibilityService that enables system-level Air Scroll,
+ * Swipe, Back, Tap, Long Press, and Drag outside AirLink X where Android permits.
+ * Does NOT retrieve window text or sensitive content.
  */
 class AirLinkAccessibilityService : AccessibilityService() {
+
+    enum class SwipeDirection { LEFT, RIGHT, UP, DOWN }
 
     companion object {
         @Volatile
@@ -33,14 +36,33 @@ class AirLinkAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun dispatchScroll(up: Boolean): Boolean {
+    fun performGlobalBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+
+    fun dispatchScroll(up: Boolean): Boolean =
+        dispatchSwipe(if (up) SwipeDirection.UP else SwipeDirection.DOWN)
+
+    fun dispatchSwipe(direction: SwipeDirection): Boolean {
         val dm = resources.displayMetrics
         val cx = dm.widthPixels * 0.5f
-        val startY = if (up) dm.heightPixels * 0.32f else dm.heightPixels * 0.68f
-        val endY = if (up) dm.heightPixels * 0.72f else dm.heightPixels * 0.28f
-        val path = Path().apply {
-            moveTo(cx, startY)
-            lineTo(cx, endY)
+        val cy = dm.heightPixels * 0.5f
+        val path = Path()
+        when (direction) {
+            SwipeDirection.UP -> {
+                path.moveTo(cx, dm.heightPixels * 0.32f)
+                path.lineTo(cx, dm.heightPixels * 0.72f)
+            }
+            SwipeDirection.DOWN -> {
+                path.moveTo(cx, dm.heightPixels * 0.68f)
+                path.lineTo(cx, dm.heightPixels * 0.28f)
+            }
+            SwipeDirection.LEFT -> {
+                path.moveTo(dm.widthPixels * 0.78f, cy)
+                path.lineTo(dm.widthPixels * 0.22f, cy)
+            }
+            SwipeDirection.RIGHT -> {
+                path.moveTo(dm.widthPixels * 0.22f, cy)
+                path.lineTo(dm.widthPixels * 0.78f, cy)
+            }
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 220L)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
@@ -52,6 +74,34 @@ class AirLinkAccessibilityService : AccessibilityService() {
         val y = (normalizedY.coerceIn(0.02f, 0.98f)) * dm.heightPixels
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun dispatchLongPress(normalizedX: Float, normalizedY: Float): Boolean {
+        val dm = resources.displayMetrics
+        val x = (normalizedX.coerceIn(0.02f, 0.98f)) * dm.widthPixels
+        val y = (normalizedY.coerceIn(0.02f, 0.98f)) * dm.heightPixels
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 650L)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun dispatchDrag(
+        startNormalizedX: Float,
+        startNormalizedY: Float,
+        endNormalizedX: Float,
+        endNormalizedY: Float
+    ): Boolean {
+        val dm = resources.displayMetrics
+        val sx = (startNormalizedX.coerceIn(0.02f, 0.98f)) * dm.widthPixels
+        val sy = (startNormalizedY.coerceIn(0.02f, 0.98f)) * dm.heightPixels
+        val ex = (endNormalizedX.coerceIn(0.02f, 0.98f)) * dm.widthPixels
+        val ey = (endNormalizedY.coerceIn(0.02f, 0.98f)) * dm.heightPixels
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 380L)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 

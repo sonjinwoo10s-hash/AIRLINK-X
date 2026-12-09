@@ -75,7 +75,9 @@ class LanDiscoveryAndTransport(
     val activeSession: StateFlow<PairingSession?> = _activeSession.asStateFlow()
 
     private var serverSocket: ServerSocket? = null
+    private var p2pServerSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    private var p2pAcceptJob: Job? = null
     private var discoveryTimeoutJob: Job? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
@@ -114,6 +116,19 @@ class LanDiscoveryAndTransport(
                 }
             }
             registerNsdService(ss.localPort)
+        }
+        if (p2pServerSocket == null || p2pServerSocket?.isClosed == true) {
+            runCatching {
+                val p2pSs = ServerSocket(WifiDirectManager.P2P_TRANSFER_PORT)
+                p2pServerSocket = p2pSs
+                p2pAcceptJob?.cancel()
+                p2pAcceptJob = scope.launch {
+                    while (isActive && !p2pSs.isClosed) {
+                        val client = runCatching { p2pSs.accept() }.getOrNull() ?: break
+                        launch { handleIncomingClient(client) }
+                    }
+                }
+            }
         }
         val session = SecurityManager.generatePairingSession(
             hostIp = getLocalLanIp(),
@@ -539,8 +554,12 @@ class LanDiscoveryAndTransport(
         registrationListener = null
         acceptJob?.cancel()
         acceptJob = null
+        p2pAcceptJob?.cancel()
+        p2pAcceptJob = null
         runCatching { serverSocket?.close() }
+        runCatching { p2pServerSocket?.close() }
         serverSocket = null
+        p2pServerSocket = null
         _serverPort.value = 0
         pauseFlags.clear()
         cancelFlags.clear()

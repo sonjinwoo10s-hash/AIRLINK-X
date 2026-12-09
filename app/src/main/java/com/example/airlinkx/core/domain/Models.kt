@@ -370,9 +370,55 @@ data class UserPreferencesState(
     val linoPaused: Boolean = false,
     val linoWakeWord: String = "LINO",
     val linoTtsEnabled: Boolean = true,
+    val linoTtsVoiceName: String = "",
+    val linoTtsSpeechRate: Float = 1.0f,
+    val linoTtsPitch: Float = 1.0f,
     val linoConfirmSensitive: Boolean = true,
     val linoResumeOnBoot: Boolean = false,
     val linoConfidenceThreshold: Float = 0.55f
+)
+
+@Serializable
+data class TtsVoiceInfo(
+    val name: String,
+    val displayName: String,
+    val localeTag: String,
+    val isNetworkRequired: Boolean,
+    val quality: Int
+)
+
+@Serializable
+enum class SmartRoutineTriggerType {
+    MANUAL,
+    GESTURE,
+    VOICE_PHRASE,
+    APP_OPEN,
+    DEVICE_CONNECTED,
+    BATTERY_LOW
+}
+
+@Serializable
+enum class SmartRoutineConditionType {
+    NONE,
+    WIFI_CONNECTED,
+    CHARGING_ONLY,
+    ACCESSIBILITY_ACTIVE,
+    TIME_DAYTIME,
+    TIME_NIGHTTIME
+}
+
+@Serializable
+data class SmartRoutineConfig(
+    val id: Long = 0,
+    val name: String,
+    val triggerType: SmartRoutineTriggerType,
+    val triggerValue: String = "",
+    val conditionType: SmartRoutineConditionType = SmartRoutineConditionType.NONE,
+    val actionSequence: List<AirActionType> = emptyList(),
+    val actionParameter: String = "",
+    val requiresConfirmation: Boolean = false,
+    val enabled: Boolean = true,
+    val lastTriggeredMs: Long = 0L
 )
 
 @Serializable
@@ -468,6 +514,10 @@ data class LinoUiState(
     val onDeviceRecognizerAvailable: Boolean = false,
     val recognizerAvailable: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
+    val selectedVoiceName: String = "",
+    val availableVoices: List<TtsVoiceInfo> = emptyList(),
+    val offlineEnglishTtsAvailable: Boolean = false,
+    val offlineArabicTtsAvailable: Boolean = false,
     val audioLevelRms: Float = 0f,
     val lastTranscript: String = "",
     val lastResponse: String = "",

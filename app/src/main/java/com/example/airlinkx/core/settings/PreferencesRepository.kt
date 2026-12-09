@@ -38,6 +38,9 @@ class PreferencesRepository(private val context: Context) {
         val LINO_PAUSED = booleanPreferencesKey("lino_paused")
         val LINO_WAKE_WORD = stringPreferencesKey("lino_wake_word")
         val LINO_TTS_ENABLED = booleanPreferencesKey("lino_tts_enabled")
+        val LINO_TTS_VOICE_NAME = stringPreferencesKey("lino_tts_voice_name")
+        val LINO_TTS_SPEECH_RATE = floatPreferencesKey("lino_tts_speech_rate")
+        val LINO_TTS_PITCH = floatPreferencesKey("lino_tts_pitch")
         val LINO_CONFIRM_SENSITIVE = booleanPreferencesKey("lino_confirm_sensitive")
         val LINO_RESUME_ON_BOOT = booleanPreferencesKey("lino_resume_on_boot")
         val LINO_CONFIDENCE_THRESHOLD = floatPreferencesKey("lino_confidence_threshold")
@@ -69,6 +72,9 @@ class PreferencesRepository(private val context: Context) {
             linoPaused = prefs[Keys.LINO_PAUSED] ?: false,
             linoWakeWord = prefs[Keys.LINO_WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "LINO",
             linoTtsEnabled = prefs[Keys.LINO_TTS_ENABLED] ?: true,
+            linoTtsVoiceName = prefs[Keys.LINO_TTS_VOICE_NAME] ?: "",
+            linoTtsSpeechRate = prefs[Keys.LINO_TTS_SPEECH_RATE] ?: 1.0f,
+            linoTtsPitch = prefs[Keys.LINO_TTS_PITCH] ?: 1.0f,
             linoConfirmSensitive = prefs[Keys.LINO_CONFIRM_SENSITIVE] ?: true,
             linoResumeOnBoot = prefs[Keys.LINO_RESUME_ON_BOOT] ?: false,
             linoConfidenceThreshold = prefs[Keys.LINO_CONFIDENCE_THRESHOLD] ?: 0.55f
@@ -137,6 +143,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLinoTtsEnabled(enabled: Boolean) {
         context.airLinkDataStore.edit { it[Keys.LINO_TTS_ENABLED] = enabled }
+    }
+
+    suspend fun setLinoTtsVoiceName(voiceName: String) {
+        context.airLinkDataStore.edit { it[Keys.LINO_TTS_VOICE_NAME] = voiceName.trim() }
+    }
+
+    suspend fun setLinoTtsSpeechRate(rate: Float) {
+        context.airLinkDataStore.edit { it[Keys.LINO_TTS_SPEECH_RATE] = rate.coerceIn(0.6f, 1.8f) }
+    }
+
+    suspend fun setLinoTtsPitch(pitch: Float) {
+        context.airLinkDataStore.edit { it[Keys.LINO_TTS_PITCH] = pitch.coerceIn(0.6f, 1.6f) }
     }
 
     suspend fun setLinoConfirmSensitive(enabled: Boolean) {

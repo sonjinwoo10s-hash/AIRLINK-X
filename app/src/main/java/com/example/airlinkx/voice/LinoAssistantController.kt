@@ -27,8 +27,11 @@ import com.example.airlinkx.pointer.AirLinkAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,8 +39,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
- * Central LINO coordinator linking NLU, TTS feedback, OS controls,
- * unified voice+gesture arbitration, conversation memory, and Room history.
+ * Central LINO coordinator linking NLU (with N-best reranking), TTS voice management,
+ * OS controls, unified voice+gesture arbitration, conversation memory, and Room history.
  */
 class LinoAssistantController(
     private val context: Context,
@@ -46,8 +49,9 @@ class LinoAssistantController(
     private val actionDispatcher: AirActionDispatcher,
     private val conflictResolver: ActionConflictResolver,
     private val capabilityInspector: DeviceCapabilityInspector,
-    val systemController: LinoSystemController = LinoSystemController(context),
-    private val nluEngine: LinoNluEngine = LinoNluEngine()
+    val appResolver: InstalledAppResolver = InstalledAppResolver(context),
+    val systemController: LinoSystemController = LinoSystemController(context, appResolver),
+    private val nluEngine: LinoNluEngine = LinoNluEngine(installedAppResolver = appResolver)
 ) {
 
     interface AppWorkspaceBridge {
@@ -62,30 +66,42 @@ class LinoAssistantController(
     private val _uiState = MutableStateFlow(LinoUiState())
     val uiState: StateFlow<LinoUiState> = _uiState.asStateFlow()
 
+    private val _recognizedTranscripts = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val recognizedTranscripts: SharedFlow<String> = _recognizedTranscripts.asSharedFlow()
+
     var workspaceBridge: AppWorkspaceBridge? = null
     private var currentPrefs: UserPreferencesState = UserPreferencesState()
 
-    private val ttsManager = LinoTtsManager(context) { isSpeaking ->
-        _uiState.update { current ->
-            if (isSpeaking) {
-                current.copy(state = LinoState.SPEAKING)
-            } else {
-                val nextState = when {
-                    current.pendingConfirmation != null -> LinoState.AWAITING_CONFIRMATION
-                    current.backgroundEnabled && current.isPaused -> LinoState.PAUSED
-                    current.backgroundEnabled && current.micPermissionGranted -> LinoState.WAKE_LISTENING
-                    else -> LinoState.STANDBY
+    private val ttsManager = LinoTtsManager(
+        context = context,
+        onSpeakingChanged = { isSpeaking ->
+            _uiState.update { current ->
+                if (isSpeaking) {
+                    current.copy(state = LinoState.SPEAKING)
+                } else {
+                    val nextState = when {
+                        current.pendingConfirmation != null -> LinoState.AWAITING_CONFIRMATION
+                        current.backgroundEnabled && current.isPaused -> LinoState.PAUSED
+                        current.backgroundEnabled && current.micPermissionGranted -> LinoState.WAKE_LISTENING
+                        else -> LinoState.STANDBY
+                    }
+                    current.copy(state = nextState)
                 }
-                current.copy(state = nextState)
             }
+        },
+        onInitialized = {
+            refreshTtsVoiceMetadata()
         }
-    }
+    )
 
     init {
         scope.launch(Dispatchers.IO) { refreshEnvironmentFlags() }
         scope.launch {
             prefsRepo.preferencesFlow.collect { prefs ->
                 currentPrefs = prefs
+                ttsManager.setVoiceByName(prefs.linoTtsVoiceName)
+                ttsManager.setSpeechRate(prefs.linoTtsSpeechRate)
+                ttsManager.setPitch(prefs.linoTtsPitch)
                 refreshEnvironmentFlagsAsync()
                 _uiState.update { cur ->
                     val nextState = when {
@@ -102,6 +118,7 @@ class LinoAssistantController(
                         wakeWord = prefs.linoWakeWord,
                         backgroundEnabled = prefs.linoBackgroundEnabled,
                         isPaused = prefs.linoPaused,
+                        selectedVoiceName = prefs.linoTtsVoiceName,
                         state = nextState
                     )
                 }
@@ -128,6 +145,32 @@ class LinoAssistantController(
                 batteryOptimizationIgnored = batteryIgnored
             )
         }
+        refreshTtsVoiceMetadata()
+    }
+
+    fun refreshTtsVoiceMetadata() {
+        if (!ttsManager.isReady()) return
+        val voices = ttsManager.availableVoices()
+        val offlineEn = ttsManager.isOfflineVoiceAvailable("en")
+        val offlineAr = ttsManager.isOfflineVoiceAvailable("ar")
+        _uiState.update {
+            it.copy(
+                availableVoices = voices,
+                offlineEnglishTtsAvailable = offlineEn,
+                offlineArabicTtsAvailable = offlineAr
+            )
+        }
+    }
+
+    fun previewTtsVoice(voiceName: String?, languageCode: String = currentPrefs.language.code) {
+        if (!voiceName.isNullOrBlank()) {
+            scope.launch { prefsRepo.setLinoTtsVoiceName(voiceName) }
+        }
+        ttsManager.previewVoice(voiceName, languageCode)
+    }
+
+    fun interruptSpeakingForBargeIn() {
+        ttsManager.stop()
     }
 
     fun onServiceStateChanged(state: LinoState, errorMessage: String? = null) {
@@ -171,6 +214,7 @@ class LinoAssistantController(
             )
             return
         }
+        interruptSpeakingForBargeIn()
         _uiState.update { it.copy(state = LinoState.COMMAND_LISTENING, lastError = null) }
         sendVoiceServiceIntent(LinoVoiceService.ACTION_LISTEN_COMMAND_NOW)
     }
@@ -192,6 +236,7 @@ class LinoAssistantController(
     }
 
     fun pauseListening() {
+        ttsManager.stop()
         scope.launch {
             prefsRepo.setLinoPaused(true)
             if (currentPrefs.linoBackgroundEnabled) {
@@ -240,10 +285,20 @@ class LinoAssistantController(
         source: String = "VOICE",
         requireWakeWordIfAmbient: Boolean = false
     ) {
-        val cleaned = rawTranscript.trim()
-        if (cleaned.isBlank()) return
+        processUtteranceCandidates(listOf(rawTranscript), source, requireWakeWordIfAmbient)
+    }
 
-        _uiState.update { it.copy(state = LinoState.PROCESSING, lastTranscript = cleaned, lastError = null) }
+    fun processUtteranceCandidates(
+        candidates: List<String>,
+        source: String = "VOICE",
+        requireWakeWordIfAmbient: Boolean = false
+    ) {
+        val cleanedCandidates = candidates.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanedCandidates.isEmpty()) return
+
+        val topTranscript = cleanedCandidates.first()
+        _recognizedTranscripts.tryEmit(topTranscript)
+        _uiState.update { it.copy(state = LinoState.PROCESSING, lastTranscript = topTranscript, lastError = null) }
 
         val customWake = currentPrefs.linoWakeWord
         val threshold = currentPrefs.linoConfidenceThreshold
@@ -252,12 +307,16 @@ class LinoAssistantController(
 
         scope.launch {
             val interpretation = withContext(Dispatchers.Default) {
-                val wakeCheck = wakeWordDetector.detect(cleaned, customWake)
-                if (requireWakeWordIfAmbient && !wakeCheck.detected && !awaitingConfirm) {
+                val filtered = if (requireWakeWordIfAmbient && !awaitingConfirm) {
+                    cleanedCandidates.filter { wakeWordDetector.detect(it, customWake).detected }
+                } else {
+                    cleanedCandidates
+                }
+                if (filtered.isEmpty()) {
                     return@withContext null
                 }
-                nluEngine.interpret(
-                    rawTranscript = cleaned,
+                nluEngine.interpretCandidates(
+                    candidates = filtered,
                     customWakeWord = customWake,
                     context = currentContext,
                     nowMs = System.currentTimeMillis(),
@@ -269,6 +328,7 @@ class LinoAssistantController(
                 restoreRestingState()
                 return@launch
             }
+            _uiState.update { it.copy(lastTranscript = interpretation.rawTranscript) }
             handleInterpretation(interpretation, source)
         }
     }
@@ -291,7 +351,7 @@ class LinoAssistantController(
         val lang = interpretation.languageCode
         when (interpretation.intent) {
             LinoIntentType.WAKE_ONLY -> {
-                val prompt = if (lang == "ar") "نعم، أنا أستمع. تفضل بأمرك." else "Yes, I'm listening. Tell me your command."
+                val prompt = if (lang == "ar") "نعم يا سيدي، أنا أستمع." else "Yes, sir. I'm listening."
                 _uiState.update {
                     it.copy(
                         context = it.context.copy(
@@ -458,7 +518,13 @@ class LinoAssistantController(
 
             LinoIntentType.NAVIGATE_BACK -> {
                 conflictResolver.recordUnifiedCategoryTrigger(ActionCategory.NAVIGATION, now)
-                actionDispatcher.dispatchUnifiedVoiceCommand(AirActionType.NAV_BACK, WorkspaceCommand.NavigateBack, "LINO Navigate Back", true)
+                val external = AirLinkAccessibilityService.instance?.performGlobalBack() ?: false
+                actionDispatcher.dispatchUnifiedVoiceCommand(
+                    AirActionType.NAV_BACK,
+                    WorkspaceCommand.NavigateBack,
+                    if (external) "LINO Back + Accessibility" else "LINO Navigate Back",
+                    true
+                )
                 LinoActionOutcome(true, true, "Navigated back.", "تم الرجوع للخلف.")
             }
 
@@ -563,6 +629,7 @@ class LinoAssistantController(
             val intent = Intent(context, LinoVoiceService::class.java).apply {
                 this.action = action
                 putExtra(LinoVoiceService.EXTRA_WAKE_WORD, currentPrefs.linoWakeWord)
+                putExtra(LinoVoiceService.EXTRA_LANGUAGE_CODE, currentPrefs.language.code)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && action != LinoVoiceService.ACTION_STOP) {
                 context.startForegroundService(intent)

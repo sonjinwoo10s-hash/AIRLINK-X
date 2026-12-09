@@ -16,6 +16,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,6 +33,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.airlinkx.AirLinkApplication
+import com.example.airlinkx.core.domain.AppLanguage
 import com.example.airlinkx.core.domain.LinoState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,10 +49,11 @@ import kotlin.math.abs
  * Foreground Microphone Service (`foregroundServiceType="microphone"`) for opt-in LINO listening.
  *
  * Key engineering & privacy properties:
- * - Always displays a visible persistent notification with Pause / Resume / Stop / Talk controls.
+ * - Always displays a visible persistent notification with Talk / Pause / Resume / Stop controls.
  * - Never writes or uploads microphone recordings to disk or remote servers.
- * - Low-power ephemeral AudioRecord VAD loop triggers SpeechRecognizer bursts cleanly without blocking TTS.
- * - Monitors AudioRecordingCallback for microphone contention (calls / recorder apps) and backs off safely.
+ * - Acoustic DSP gate (RMS + ZCR + Goertzel formant ratio + syllable cadence) with hardware
+ *   AcousticEchoCanceler & NoiseSuppressor yields cleanly to SpeechRecognizer bursts.
+ * - Passes all N-best hypotheses (`RESULTS_RECOGNITION`) and active language tag to LinoAssistantController.
  */
 class LinoVoiceService : Service() {
 
@@ -63,6 +67,7 @@ class LinoVoiceService : Service() {
         const val ACTION_RESUME = "com.example.airlinkx.LINO_RESUME"
         const val ACTION_STOP = "com.example.airlinkx.LINO_STOP"
         const val EXTRA_WAKE_WORD = "extra_wake_word"
+        const val EXTRA_LANGUAGE_CODE = "extra_language_code"
 
         private const val RMS_UI_THROTTLE_MS = 75L
     }
@@ -77,6 +82,7 @@ class LinoVoiceService : Service() {
     private var isCapturingSpeech = false
     private var singleShotCommandMode = false
     private var wakeWord = "LINO"
+    private var preferredLanguageTag = "en-US"
     private var backoffMs = 900L
     private var lastRmsEmitMs = 0L
     private var lastRmsValue = -1f
@@ -101,6 +107,9 @@ class LinoVoiceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         intent?.getStringExtra(EXTRA_WAKE_WORD)?.takeIf { it.isNotBlank() }?.let {
             wakeWord = it
+        }
+        intent?.getStringExtra(EXTRA_LANGUAGE_CODE)?.takeIf { it.isNotBlank() }?.let { code ->
+            preferredLanguageTag = if (code == AppLanguage.ARABIC.code) "ar-EG" else "en-US"
         }
 
         val action = intent?.action ?: ACTION_START_LISTENING
@@ -133,6 +142,7 @@ class LinoVoiceService : Service() {
             ACTION_LISTEN_COMMAND_NOW -> {
                 isPaused = false
                 singleShotCommandMode = true
+                assistantControllerOrNull()?.interruptSpeakingForBargeIn()
                 assistantControllerOrNull()?.onServiceStateChanged(LinoState.COMMAND_LISTENING)
                 mainHandler.post { startSpeechCaptureBurst(preferOffline = true) }
             }
@@ -150,7 +160,6 @@ class LinoVoiceService : Service() {
     private fun emitThrottledRms(controller: LinoAssistantController?, rms: Float) {
         if (controller == null) return
         if (rms > 0f && powerManager?.isInteractive == false) {
-            // Avoid StateFlow / UI updates when the screen is off
             return
         }
         val now = SystemClock.elapsedRealtime()
@@ -223,10 +232,9 @@ class LinoVoiceService : Service() {
     }
 
     /**
-     * Low-power ephemeral AudioRecord VAD gate:
-     * Reads small 16kHz mono chunks strictly in RAM to monitor acoustic energy.
-     * When speech energy exceeds threshold, yields the microphone cleanly to SpeechRecognizer
-     * so Wake-Word + Intent Recognition can run accurately without keeping SpeechRecognizer hot constantly.
+     * Low-power ephemeral AudioRecord acoustic wake gate:
+     * Uses AcousticEchoCanceler + NoiseSuppressor + Goertzel formant ratio & ZCR cadence.
+     * Audio stays strictly in volatile RAM and yields cleanly to SpeechRecognizer upon voice onset.
      */
     @SuppressLint("MissingPermission")
     private fun startLowPowerVadMonitor() {
@@ -239,15 +247,22 @@ class LinoVoiceService : Service() {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(1024)
             val buffer = ShortArray(1024)
+            val wakeGate = LinoWakeWordDetector.AcousticWakeGate(
+                minRmsThreshold = 0.14f,
+                requiredConsecutiveSpeechFrames = 2
+            )
 
             while (isActive && isBackgroundContinuous && !isPaused) {
                 val controller = assistantControllerOrNull()
                 if (isCapturingSpeech || controller?.uiState?.value?.state == LinoState.SPEAKING) {
-                    delay(250)
+                    delay(220)
                     continue
                 }
 
                 var recorder: AudioRecord? = null
+                var aec: AcousticEchoCanceler? = null
+                var ns: NoiseSuppressor? = null
+                wakeGate.reset()
                 try {
                     recorder = AudioRecord(
                         MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -260,21 +275,35 @@ class LinoVoiceService : Service() {
                         delay(1500)
                         continue
                     }
+                    val sessionId = recorder.audioSessionId
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        aec = runCatching { AcousticEchoCanceler.create(sessionId)?.apply { enabled = true } }.getOrNull()
+                    }
+                    if (NoiseSuppressor.isAvailable()) {
+                        ns = runCatching { NoiseSuppressor.create(sessionId)?.apply { enabled = true } }.getOrNull()
+                    }
+
                     recorder.startRecording()
 
                     while (isActive && isBackgroundContinuous && !isPaused && !isCapturingSpeech) {
                         if (controller?.uiState?.value?.state == LinoState.SPEAKING) {
-                            emitThrottledRms(controller, 0f)
-                            delay(200)
+                            // Barge-in check: allow user loud speech (> 0.62 RMS speech formant) to interrupt TTS
+                            val bargeRead = recorder.read(buffer, 0, buffer.size)
+                            if (bargeRead > 0) {
+                                val (frame, shouldWake) = wakeGate.evaluateFrame(buffer, bargeRead, sampleRate)
+                                if (shouldWake && frame.rmsNormalized >= 0.62f) {
+                                    controller.interruptSpeakingForBargeIn()
+                                    break
+                                }
+                            }
+                            delay(100)
                             continue
                         }
-                        // Blocking read (~64ms at 16kHz for 1024 samples) avoids wasted timer wakeups
                         val read = recorder.read(buffer, 0, buffer.size)
                         if (read > 0) {
-                            val rms = LinoWakeWordDetector.computeAcousticRmsNormalized(buffer, read)
-                            emitThrottledRms(controller, rms)
-                            if (rms >= 0.22f) {
-                                // Yield mic cleanly before launching SpeechRecognizer
+                            val (frame, shouldTrigger) = wakeGate.evaluateFrame(buffer, read, sampleRate)
+                            emitThrottledRms(controller, frame.rmsNormalized)
+                            if (shouldTrigger) {
                                 break
                             }
                         } else if (read < 0) {
@@ -288,6 +317,8 @@ class LinoVoiceService : Service() {
                 } catch (_: Throwable) {
                     delay(1200)
                 } finally {
+                    runCatching { aec?.release() }
+                    runCatching { ns?.release() }
                     runCatching { recorder?.stop() }
                     runCatching { recorder?.release() }
                 }
@@ -364,13 +395,12 @@ class LinoVoiceService : Service() {
                 isCapturingSpeech = false
                 emitThrottledRms(assistantControllerOrNull(), 0f)
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val top = matches.firstOrNull().orEmpty()
                 val requireWake = !singleShotCommandMode
                 singleShotCommandMode = false
 
-                if (top.isNotBlank()) {
-                    assistantControllerOrNull()?.processUtterance(
-                        rawTranscript = top,
+                if (matches.isNotEmpty()) {
+                    assistantControllerOrNull()?.processUtteranceCandidates(
+                        candidates = matches,
                         source = "VOICE",
                         requireWakeWordIfAmbient = requireWake
                     )
@@ -387,8 +417,10 @@ class LinoVoiceService : Service() {
 
         val recogIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredLanguageTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLanguageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             if (preferOffline) {
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }

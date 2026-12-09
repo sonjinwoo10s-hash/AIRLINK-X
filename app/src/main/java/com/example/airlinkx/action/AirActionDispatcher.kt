@@ -9,6 +9,7 @@ import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.data.db.ActionLogDao
 import com.example.airlinkx.data.db.ActionLogEntity
 import com.example.airlinkx.pointer.AirLinkAccessibilityService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -42,6 +43,7 @@ class AirActionDispatcher(
     val commands: SharedFlow<WorkspaceCommand> = _commands.asSharedFlow()
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var lastDragStart: Pair<Float, Float>? = null
 
     suspend fun dispatch(
         invocation: ResolvedActionInvocation,
@@ -61,7 +63,12 @@ class AirActionDispatcher(
             AirActionType.MEDIA_PREVIOUS_TRACK -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Prev Track").also { detail = "KEYCODE_MEDIA_PREVIOUS" }
             AirActionType.MEDIA_VOLUME_UP -> adjustVolume(AudioManager.ADJUST_RAISE).also { detail = "Volume +1" }
             AirActionType.MEDIA_VOLUME_DOWN -> adjustVolume(AudioManager.ADJUST_LOWER).also { detail = "Volume -1" }
-            AirActionType.NAV_BACK -> _commands.tryEmit(WorkspaceCommand.NavigateBack).also { detail = "In-app back" }
+            AirActionType.NAV_BACK -> {
+                val emitted = _commands.tryEmit(WorkspaceCommand.NavigateBack)
+                val external = AirLinkAccessibilityService.instance?.performGlobalBack() ?: false
+                detail = if (external) "Back (In-app + Accessibility GLOBAL_ACTION_BACK)" else "In-app Navigate Back"
+                emitted || external
+            }
             AirActionType.NAV_SCROLL_UP -> {
                 val external = AirLinkAccessibilityService.instance?.dispatchScroll(up = true) ?: false
                 _commands.tryEmit(WorkspaceCommand.Scroll(0f, -380f * scrollMultiplier))
@@ -75,17 +82,29 @@ class AirActionDispatcher(
                 true
             }
             AirActionType.NAV_SCROLL_LEFT -> {
+                val external = AirLinkAccessibilityService.instance?.dispatchSwipe(AirLinkAccessibilityService.SwipeDirection.LEFT) ?: false
                 _commands.tryEmit(WorkspaceCommand.Scroll(-340f * scrollMultiplier, 0f))
-                detail = "In-app scroll left"
+                detail = if (external) "In-app + Accessibility swipe left" else "In-app scroll left"
                 true
             }
             AirActionType.NAV_SCROLL_RIGHT -> {
+                val external = AirLinkAccessibilityService.instance?.dispatchSwipe(AirLinkAccessibilityService.SwipeDirection.RIGHT) ?: false
                 _commands.tryEmit(WorkspaceCommand.Scroll(340f * scrollMultiplier, 0f))
-                detail = "In-app scroll right"
+                detail = if (external) "In-app + Accessibility swipe right" else "In-app scroll right"
                 true
             }
-            AirActionType.NAV_NEXT_PAGE -> _commands.tryEmit(WorkspaceCommand.PageMove(true)).also { detail = "Next page" }
-            AirActionType.NAV_PREVIOUS_PAGE -> _commands.tryEmit(WorkspaceCommand.PageMove(false)).also { detail = "Previous page" }
+            AirActionType.NAV_NEXT_PAGE -> {
+                val external = AirLinkAccessibilityService.instance?.dispatchSwipe(AirLinkAccessibilityService.SwipeDirection.LEFT) ?: false
+                _commands.tryEmit(WorkspaceCommand.PageMove(true))
+                detail = if (external) "Next page + Accessibility swipe" else "Next page"
+                true
+            }
+            AirActionType.NAV_PREVIOUS_PAGE -> {
+                val external = AirLinkAccessibilityService.instance?.dispatchSwipe(AirLinkAccessibilityService.SwipeDirection.RIGHT) ?: false
+                _commands.tryEmit(WorkspaceCommand.PageMove(false))
+                detail = if (external) "Previous page + Accessibility swipe" else "Previous page"
+                true
+            }
             AirActionType.SCREEN_START_CAPTURE -> _commands.tryEmit(WorkspaceCommand.RequestScreenshot).also { detail = "MediaProjection workflow triggered" }
             AirActionType.SCREEN_PREVIEW -> _commands.tryEmit(WorkspaceCommand.PreviewLatestScreenshot).also { detail = "Open screenshot preview" }
             AirActionType.SCREEN_SAVE_LATEST -> _commands.tryEmit(WorkspaceCommand.SaveLatestScreenshot).also { detail = "Save latest screenshot" }
@@ -98,9 +117,35 @@ class AirActionDispatcher(
             AirActionType.TRANSFER_RESUME -> _commands.tryEmit(WorkspaceCommand.ResumeTransfer).also { detail = "Resume Air Transfer" }
             AirActionType.TRANSFER_CANCEL -> _commands.tryEmit(WorkspaceCommand.CancelTransfer).also { detail = "Cancel Air Transfer" }
             AirActionType.POINTER_MOVE -> true
-            AirActionType.POINTER_CLICK -> _commands.tryEmit(WorkspaceCommand.PointerClick(pointerX, pointerY)).also { detail = "Click @ (${"%.2f".format(pointerX)}, ${"%.2f".format(pointerY)})" }
-            AirActionType.POINTER_LONG_PRESS -> _commands.tryEmit(WorkspaceCommand.PointerLongPress(pointerX, pointerY)).also { detail = "Long press" }
-            AirActionType.POINTER_DRAG_DROP -> _commands.tryEmit(WorkspaceCommand.PointerDrag(pointerX, pointerY)).also { detail = "Drag & drop" }
+            AirActionType.POINTER_CLICK -> {
+                val external = AirLinkAccessibilityService.instance?.dispatchTap(pointerX, pointerY) ?: false
+                val emitted = _commands.tryEmit(WorkspaceCommand.PointerClick(pointerX, pointerY))
+                detail = if (external) {
+                    "Tap + Accessibility @ (${"%.2f".format(pointerX)}, ${"%.2f".format(pointerY)})"
+                } else {
+                    "Click @ (${"%.2f".format(pointerX)}, ${"%.2f".format(pointerY)})"
+                }
+                emitted || external
+            }
+            AirActionType.POINTER_LONG_PRESS -> {
+                val external = AirLinkAccessibilityService.instance?.dispatchLongPress(pointerX, pointerY) ?: false
+                val emitted = _commands.tryEmit(WorkspaceCommand.PointerLongPress(pointerX, pointerY))
+                detail = if (external) "Long press + Accessibility" else "Long press"
+                emitted || external
+            }
+            AirActionType.POINTER_DRAG_DROP -> {
+                val start = lastDragStart ?: (pointerX to pointerY)
+                lastDragStart = pointerX to pointerY
+                val external = AirLinkAccessibilityService.instance?.dispatchDrag(
+                    start.first,
+                    start.second,
+                    pointerX,
+                    pointerY
+                ) ?: false
+                val emitted = _commands.tryEmit(WorkspaceCommand.PointerDrag(pointerX, pointerY))
+                detail = if (external) "Drag & drop + Accessibility" else "Drag & drop"
+                emitted || external
+            }
             AirActionType.CUSTOM_LAUNCH_APP -> launchPackage(invocation.rule.customPackageName).also {
                 detail = if (it) "Launched ${invocation.rule.customPackageName}" else "Package unavailable"
             }
@@ -110,9 +155,27 @@ class AirActionDispatcher(
                 true
             }
             AirActionType.CUSTOM_MULTI_SEQUENCE -> {
-                _commands.tryEmit(WorkspaceCommand.MediaStateChanged("Multi-action sequence executed"))
-                detail = "Multi-action sequence"
-                true
+                val rawSteps = invocation.rule.customCommand
+                    .split(',', ';', '|')
+                    .mapNotNull { token ->
+                        runCatching { AirActionType.valueOf(token.trim().uppercase()) }.getOrNull()
+                    }
+                    .filter { it != AirActionType.NONE && it != AirActionType.CUSTOM_MULTI_SEQUENCE }
+                if (rawSteps.isEmpty()) {
+                    _commands.tryEmit(WorkspaceCommand.MediaStateChanged("Multi-action sequence empty"))
+                    detail = "No sequence actions configured"
+                    false
+                } else {
+                    var allOk = true
+                    for (stepAction in rawSteps) {
+                        val stepInvocation = invocation.copy(action = stepAction)
+                        val stepOk = dispatch(stepInvocation, profileName, pointerX, pointerY, scrollMultiplier)
+                        allOk = allOk && stepOk
+                        delay(120L)
+                    }
+                    detail = "Multi-sequence (${rawSteps.joinToString(" -> ") { it.name }})"
+                    allOk
+                }
             }
         }
 
@@ -128,6 +191,37 @@ class AirActionDispatcher(
             )
         }
         return ok
+    }
+
+    suspend fun dispatchSequence(
+        actions: List<AirActionType>,
+        profileName: String,
+        parameter: String = "",
+        pointerX: Float = 0.5f,
+        pointerY: Float = 0.5f,
+        scrollMultiplier: Float = 1.0f
+    ): Boolean {
+        if (actions.isEmpty()) return false
+        var anyOk = false
+        for (action in actions) {
+            if (action == AirActionType.NONE) continue
+            val syntheticRule = com.example.airlinkx.core.domain.GestureRuleConfig(
+                gesture = GestureType.NONE,
+                primaryAction = action,
+                customPackageName = parameter,
+                customCommand = parameter
+            )
+            val invocation = ResolvedActionInvocation(
+                rule = syntheticRule,
+                action = action,
+                gesture = GestureType.NONE,
+                phase = ActionPhase.PRIMARY
+            )
+            val ok = dispatch(invocation, profileName, pointerX, pointerY, scrollMultiplier)
+            if (ok) anyOk = true
+            delay(100L)
+        }
+        return anyOk
     }
 
     suspend fun logManualEvent(gesture: GestureType, action: AirActionType, profileName: String, detail: String, succeeded: Boolean) {

@@ -2,6 +2,7 @@ package com.example.airlinkx.vision
 
 import android.content.Context
 import android.os.SystemClock
+import com.example.airlinkx.core.security.SecurityManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,7 @@ class HandLandmarkerModelManager(private val context: Context) {
 
     companion object {
         const val MODEL_FILE_NAME = "hand_landmarker.task"
+        const val MODEL_SHA_FILE_NAME = "hand_landmarker.task.sha256"
         const val OFFICIAL_MODEL_URL =
             "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
         private const val MIN_VALID_SIZE_BYTES = 1_000_000L
@@ -27,7 +29,7 @@ class HandLandmarkerModelManager(private val context: Context) {
 
     sealed class ModelState {
         data object Checking : ModelState()
-        data class Ready(val source: String, val sizeBytes: Long) : ModelState()
+        data class Ready(val source: String, val sizeBytes: Long, val sha256: String = "") : ModelState()
         data object Missing : ModelState()
         data class Downloading(val progress: Float) : ModelState()
         data class Error(val message: String) : ModelState()
@@ -44,19 +46,37 @@ class HandLandmarkerModelManager(private val context: Context) {
     }
 
     private fun localModelFile(): File = File(File(context.filesDir, "models"), MODEL_FILE_NAME)
+    private fun localShaFile(): File = File(File(context.filesDir, "models"), MODEL_SHA_FILE_NAME)
 
     fun refreshStatus(): ModelState {
         val bundled = hasBundledAsset()
         if (bundled) {
-            val s = ModelState.Ready("assets/$MODEL_FILE_NAME", 7_500_000L)
+            val s = ModelState.Ready("assets/$MODEL_FILE_NAME", 7_500_000L, "bundled-apk-asset")
             _state.value = s
             return s
         }
         val local = localModelFile()
-        if (local.exists() && local.length() >= MIN_VALID_SIZE_BYTES) {
-            val s = ModelState.Ready(local.absolutePath, local.length())
+        if (local.exists() && local.length() >= MIN_VALID_SIZE_BYTES && hasValidTaskArchiveHeader(local)) {
+            val recordedSha = localShaFile().takeIf { it.exists() }?.readText()?.trim().orEmpty()
+            val actualSha = SecurityManager.sha256(local)
+            if (recordedSha.isNotBlank() && !recordedSha.equals(actualSha, ignoreCase = true)) {
+                local.delete()
+                localShaFile().delete()
+                val err = ModelState.Error("Cached model failed SHA-256 verification and was removed.")
+                _state.value = err
+                return err
+            }
+            if (recordedSha.isBlank()) {
+                runCatching { localShaFile().writeText(actualSha) }
+            }
+            val s = ModelState.Ready(local.absolutePath, local.length(), actualSha)
             _state.value = s
             return s
+        }
+        if (local.exists()) {
+            // Quarantine incomplete or invalid archive
+            local.delete()
+            localShaFile().delete()
         }
         _state.value = ModelState.Missing
         return ModelState.Missing
@@ -68,9 +88,29 @@ class HandLandmarkerModelManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun hasValidTaskArchiveHeader(file: File): Boolean {
+        if (!file.exists() || file.length() < 4) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(2)
+                val read = input.read(header)
+                // MediaPipe .task bundles are standard ZIP archives starting with 'PK' (0x50, 0x4B)
+                read == 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    fun deleteLocalModel(): Boolean {
+        val local = localModelFile()
+        val sha = localShaFile()
+        val removed = !local.exists() || local.delete()
+        if (sha.exists()) sha.delete()
+        refreshStatus()
+        return removed
+    }
+
     fun loadModelByteBuffer(): ByteBuffer? {
         if (hasBundledAsset()) {
-            // Prefer memory-mapped AssetFileDescriptor if stored uncompressed; otherwise stream in 32KB chunks
             runCatching {
                 context.assets.openFd(MODEL_FILE_NAME).use { afd ->
                     FileInputStream(afd.fileDescriptor).use { fis ->
@@ -93,7 +133,12 @@ class HandLandmarkerModelManager(private val context: Context) {
             }.getOrNull()
         }
         val file = localModelFile()
-        if (!file.exists() || file.length() < MIN_VALID_SIZE_BYTES) return null
+        if (!file.exists() || file.length() < MIN_VALID_SIZE_BYTES || !hasValidTaskArchiveHeader(file)) return null
+        val expectedSha = localShaFile().takeIf { it.exists() }?.readText()?.trim().orEmpty()
+        if (expectedSha.isNotBlank() && !SecurityManager.sha256(file).equals(expectedSha, ignoreCase = true)) {
+            deleteLocalModel()
+            return null
+        }
         return runCatching {
             FileInputStream(file).use { fis ->
                 val channel = fis.channel
@@ -102,10 +147,11 @@ class HandLandmarkerModelManager(private val context: Context) {
         }.getOrNull()
     }
 
-    suspend fun downloadOfficialModel(): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun downloadOfficialModel(expectedSha256: String? = null): Result<File> = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "models").apply { mkdirs() }
         val tmpFile = File(dir, "$MODEL_FILE_NAME.tmp")
         val targetFile = localModelFile()
+        val shaFile = localShaFile()
         _state.value = ModelState.Downloading(0f)
 
         return@withContext runCatching {
@@ -140,15 +186,26 @@ class HandLandmarkerModelManager(private val context: Context) {
                 }
             }
             if (tmpFile.length() < MIN_VALID_SIZE_BYTES) {
+                val len = tmpFile.length()
                 tmpFile.delete()
-                error("Downloaded model file appears incomplete (${tmpFile.length()} bytes)")
+                error("Downloaded model file appears incomplete ($len bytes)")
+            }
+            if (!hasValidTaskArchiveHeader(tmpFile)) {
+                tmpFile.delete()
+                error("Downloaded file failed MediaPipe .task archive signature check")
+            }
+            val computedSha = SecurityManager.sha256(tmpFile)
+            if (!expectedSha256.isNullOrBlank() && !computedSha.equals(expectedSha256, ignoreCase = true)) {
+                tmpFile.delete()
+                error("SHA-256 checksum mismatch for downloaded model")
             }
             if (targetFile.exists()) targetFile.delete()
             if (!tmpFile.renameTo(targetFile)) {
                 tmpFile.copyTo(targetFile, overwrite = true)
                 tmpFile.delete()
             }
-            _state.value = ModelState.Ready(targetFile.absolutePath, targetFile.length())
+            shaFile.writeText(computedSha)
+            _state.value = ModelState.Ready(targetFile.absolutePath, targetFile.length(), computedSha)
             targetFile
         }.onFailure { err ->
             tmpFile.delete()

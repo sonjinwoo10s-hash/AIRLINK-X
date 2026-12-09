@@ -3,14 +3,63 @@ package com.example.airlinkx.voice
 import com.example.airlinkx.core.domain.ConversationContext
 import com.example.airlinkx.core.domain.LinoCommandInterpretation
 import com.example.airlinkx.core.domain.LinoIntentType
+import kotlin.math.abs
 
 /**
  * Bilingual Arabic (MSA + Egyptian, Gulf, Levantine dialects) and English Command NLU engine.
+ * Supports multi-candidate N-best reranking + contextual speech correction + dynamic app resolution.
  * Works completely on-device without cloud latency or microphone recording upload.
  */
 class LinoNluEngine(
-    private val wakeWordDetector: LinoWakeWordDetector = LinoWakeWordDetector()
+    private val wakeWordDetector: LinoWakeWordDetector = LinoWakeWordDetector(),
+    private val installedAppResolver: InstalledAppResolver? = null
 ) {
+
+    /**
+     * Evaluates N-best speech recognition hypotheses from SpeechRecognizer and selects the
+     * highest-scoring valid interpretation while preferring contextual follow-ups and known apps.
+     */
+    fun interpretCandidates(
+        candidates: List<String>,
+        customWakeWord: String = "LINO",
+        context: ConversationContext = ConversationContext(),
+        nowMs: Long = System.currentTimeMillis(),
+        awaitingConfirmation: Boolean = false,
+        confidenceThreshold: Float = 0.55f
+    ): LinoCommandInterpretation {
+        val cleaned = candidates.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleaned.isEmpty()) {
+            return LinoCommandInterpretation(
+                rawTranscript = "",
+                normalizedText = "",
+                intent = LinoIntentType.UNKNOWN,
+                confidence = 0f
+            )
+        }
+
+        var best: LinoCommandInterpretation? = null
+        var bestScore = -1f
+
+        cleaned.forEachIndexed { index, raw ->
+            val candidate = interpret(
+                rawTranscript = raw,
+                customWakeWord = customWakeWord,
+                context = context,
+                nowMs = nowMs,
+                awaitingConfirmation = awaitingConfirmation,
+                confidenceThreshold = confidenceThreshold
+            )
+            // Give subtle tie-breaker preference to higher ASR rank, while letting clear known intents beat noisy rank-0
+            val rankBonus = (0.04f - index * 0.01f).coerceAtLeast(0f)
+            val clarityBonus = if (candidate.intent != LinoIntentType.UNKNOWN && !candidate.needsClarification) 0.15f else 0f
+            val totalScore = candidate.confidence + rankBonus + clarityBonus
+            if (best == null || totalScore > bestScore) {
+                best = candidate
+                bestScore = totalScore
+            }
+        }
+        return best!!
+    }
 
     fun interpret(
         rawTranscript: String,
@@ -21,7 +70,7 @@ class LinoNluEngine(
         confidenceThreshold: Float = 0.55f
     ): LinoCommandInterpretation {
         val lang = LinoTextNormalizer.detectLanguageCode(rawTranscript)
-        val normalizedFull = LinoTextNormalizer.normalize(rawTranscript)
+        val normalizedFull = applyPhoneticSpeechCorrections(LinoTextNormalizer.normalize(rawTranscript))
         if (normalizedFull.isBlank()) {
             return LinoCommandInterpretation(
                 rawTranscript = rawTranscript,
@@ -33,7 +82,9 @@ class LinoNluEngine(
         }
 
         val wake = wakeWordDetector.detect(rawTranscript, customWakeWord)
-        val commandText = if (wake.detected) wake.remainingCommand else normalizedFull
+        val commandText = applyPhoneticSpeechCorrections(
+            if (wake.detected) wake.remainingCommand else normalizedFull
+        )
 
         if (wake.detected && commandText.isBlank()) {
             return LinoCommandInterpretation(
@@ -45,7 +96,7 @@ class LinoNluEngine(
             )
         }
 
-        // Handle Yes/No confirmation responses first if currently awaiting confirmation
+        // Yes/No confirmation responses when awaiting confirmation
         if (awaitingConfirmation) {
             if (isYesConfirmation(commandText)) {
                 return LinoCommandInterpretation(
@@ -67,28 +118,45 @@ class LinoNluEngine(
             }
         }
 
-        // Evaluate conversational follow-up context ("again", "louder", "تاني", "أعلى", "to tablet")
+        // Conversational follow-up context ("again", "louder", "تاني", "أعلى", "to tablet")
         val contextActive = context.lastIntent != LinoIntentType.UNKNOWN && nowMs <= context.awaitingFollowUpUntilMs
         if (contextActive) {
             interpretFollowUp(rawTranscript, commandText, lang, context)?.let { return it }
         }
 
-        // Core intent matching (ordered carefully from specific multi-intent commands to general actions)
         val matched = matchCoreIntent(rawTranscript, commandText, lang)
 
         if (matched.intent == LinoIntentType.UNKNOWN || matched.confidence < confidenceThreshold) {
             return matched.copy(
                 needsClarification = true,
                 clarificationQuestionEn = matched.clarificationQuestionEn.ifBlank {
-                    "Sorry, I didn't catch that command clearly. Would you like me to open Settings, take a screenshot, adjust volume, or send a file?"
+                    "Sorry, I didn't catch that command clearly. Would you like me to open an app, take a screenshot, adjust volume, or send a file?"
                 },
                 clarificationQuestionAr = matched.clarificationQuestionAr.ifBlank {
-                    "عذراً لم أفهم الأمر بوضوح. هل تريد أخذ لقطة شاشة، أم التحكم بالصوت والواي فاي، أم إرسال ملف؟"
+                    "عذراً لم أفهم الأمر بوضوح. هل تريد فتح تطبيق، أم أخذ لقطة شاشة، أم التحكم بالصوت؟"
                 }
             )
         }
 
         return matched
+    }
+
+    private fun applyPhoneticSpeechCorrections(text: String): String {
+        if (text.isBlank()) return text
+        return text
+            .replace("you tube", "youtube")
+            .replace("whats app", "whatsapp")
+            .replace("واي فاي", "واي فاي")
+            .replace("يوت يوب", "يوتيوب")
+            .replace("يا تيوب", "يوتيوب")
+            .replace("يو تيوب", "يوتيوب")
+            .replace("واتس اب", "واتساب")
+            .replace("انستقرام", "انستجرام")
+            .replace("اسكرين شوت", "سكرين شوت")
+            .replace("سكرينة", "سكرين شوت")
+            .replace("سكرينه", "سكرين شوت")
+            .replace("لقطه شاشه", "لقطه شاشه")
+            .trim()
     }
 
     private fun interpretFollowUp(
@@ -139,7 +207,6 @@ class LinoNluEngine(
             )
         }
 
-        // Follow-up answering device clarification for SEND_TO_DEVICE (e.g. user says "to my tablet" or "التابلت")
         if (context.lastIntent == LinoIntentType.SEND_TO_DEVICE && context.lastTargetParameter.isBlank()) {
             val target = extractDeviceTarget(cmd)
             if (target.isNotBlank()) {
@@ -174,8 +241,8 @@ class LinoNluEngine(
             return buildResult(rawTranscript, cmd, LinoIntentType.RESUME_LISTENING, 0.92f, lang)
         }
 
-        // 2. Wi-Fi On / Off (Arabic formal & dialect + English)
-        val mentionsWifi = containsAny(cmd, listOf("wifi", "wi fi", "واي فاي", "الواي فاي", "وايفاي", "الوايفاي", "نت", "انترنت", "شبكه"))
+        // 2. Wi-Fi On / Off
+        val mentionsWifi = containsAny(cmd, listOf("wifi", "wi fi", "واي فاي", "الواي فاي", "وايفاي", "الوايفاي", "انترنت"))
         if (mentionsWifi) {
             val turnOff = containsAny(cmd, listOf("off", "disable", "disconnect", "close", "اقفل", "اطفي", "اطفئ", "ايقاف", "عطل", "فصل", "قفل", "سكر"))
             val turnOn = containsAny(cmd, listOf("on", "enable", "connect", "open", "turn on", "شغل", "افتح", "فعل", "وصل"))
@@ -197,20 +264,20 @@ class LinoNluEngine(
             )
         }
 
-        // 3. Screenshot capture
+        // 3. Screenshot capture ("خد سكرينة", "take a screenshot")
         if (containsAny(cmd, listOf(
                 "screenshot", "screen shot", "capture screen", "take a picture of screen", "grabshot",
-                "لقطه شاشه", "لقطه للشاشه", "صور الشاشه", "التقط الشاشه", "سكرين شوت", "اسكرين"
-            ))
+                "لقطه شاشه", "لقطه للشاشه", "صور الشاشه", "التقط الشاشه", "سكرين شوت", "اسكرين", "خد سكرين", "اخذ سكرين"
+            )) || cmd.contains("سكرين")
         ) {
             return buildResult(rawTranscript, cmd, LinoIntentType.TAKE_SCREENSHOT, 0.95f, lang)
         }
 
-        // 4. Send image/file to device ("send this image to my tablet", "ابعت الصورة للتابلت", "ارسلها للتابلت")
+        // 4. Send image/file to device
         val targetDevice = extractDeviceTarget(cmd)
         val hasSendVerb = containsAny(cmd, listOf(
             "send this", "send image", "send photo", "send screenshot", "send file", "share to", "send to", "send",
-            "ابعت", "ارسل", "ابعث", "ابعتها", "ارسلها", "شارك", "ودي", "بعت"
+            "ابعت", "ارسل", "ابعث", "ابعتها", "ارسلها", "شارك", "بعت"
         ))
         val mentionsGenericTarget = targetDevice.isNotBlank() ||
             containsAny(cmd, listOf("tablet", "pc", "laptop", "computer", "phone", "browser", "device", "جهاز", "هنا"))
@@ -242,16 +309,16 @@ class LinoNluEngine(
             return buildResult(rawTranscript, cmd, LinoIntentType.START_FILE_TRANSFER, 0.93f, lang, requiresConfirmation = true)
         }
 
-        // 6. Volume Up / Down
+        // 6. Volume Up / Down ("علي الصوت شوية", "وطي الصوت شوية")
         val mentionsVolume = containsAny(cmd, listOf("volume", "sound", "audio", "صوت", "الصوت"))
         if (mentionsVolume || containsAny(cmd, listOf("louder", "quieter", "ارفع الصوت", "علي الصوت", "وطي الصوت", "اخفض الصوت", "زود الصوت", "نقص الصوت"))) {
-            val down = containsAny(cmd, listOf("down", "lower", "decrease", "quieter", "softer", "mute", "reduce", "وطي", "اخفض", "نقص", "قلل", "انزل", "اسكت الصوت", "واطي"))
+            val down = containsAny(cmd, listOf("down", "lower", "decrease", "quieter", "softer", "mute", "reduce", "وطي", "اخفض", "نقص", "قلل", "انزل", "واطي"))
             val up = containsAny(cmd, listOf("up", "raise", "increase", "louder", "higher", "max", "ارفع", "علي", "زود", "كبر", "اعلي", "عالي"))
             if (up && !down) return buildResult(rawTranscript, cmd, LinoIntentType.VOLUME_UP, 0.94f, lang)
             if (down && !up) return buildResult(rawTranscript, cmd, LinoIntentType.VOLUME_DOWN, 0.94f, lang)
         }
 
-        // 7. Media Controls (Play, Pause, Next, Previous)
+        // 7. Media Controls
         if (containsAny(cmd, listOf(
                 "pause the video", "pause video", "pause music", "pause media", "pause",
                 "وقف الفيديو", "اوقف الفيديو", "ايقاف الفيديو", "وقف المقطع", "اوقف التشغيل", "ستوب فيديو"
@@ -273,37 +340,38 @@ class LinoNluEngine(
             return buildResult(rawTranscript, cmd, LinoIntentType.MEDIA_PREVIOUS, 0.91f, lang)
         }
 
-        // 8. Scroll Up / Down & Navigation Back
+        // 8. Scroll Up / Down & Navigation Back ("انزل تحت", "اطلع فوق", "ارجع")
         if (containsAny(cmd, listOf(
                 "scroll down", "swipe down", "page down", "move down",
-                "مرر للاسفل", "انزل لتحت", "انزل تحت", "تمرير للاسفل", "اسحب لتحت"
+                "مرر للاسفل", "انزل لتحت", "انزل تحت", "انزل", "تمرير للاسفل", "اسحب لتحت"
             ))
         ) {
             return buildResult(rawTranscript, cmd, LinoIntentType.SCROLL_DOWN, 0.94f, lang)
         }
         if (containsAny(cmd, listOf(
                 "scroll up", "swipe up", "page up", "move up",
-                "مرر للاعلي", "اطلع لفوق", "اطلع فوق", "تمرير للاعلي", "اسحب لفوق"
+                "مرر للاعلي", "اطلع لفوق", "اطلع فوق", "اطلع", "تمرير للاعلي", "اسحب لفوق"
             ))
         ) {
             return buildResult(rawTranscript, cmd, LinoIntentType.SCROLL_UP, 0.94f, lang)
         }
         if (containsAny(cmd, listOf("go back", "navigate back", "back", "ارجع", "رجوع", "للخلف"))) {
-            return buildResult(rawTranscript, cmd, LinoIntentType.NAVIGATE_BACK, 0.88f, lang)
+            return buildResult(rawTranscript, cmd, LinoIntentType.NAVIGATE_BACK, 0.90f, lang)
         }
 
-        // 9. Lock device (Accessibility-gated & requires confirmation)
+        // 9. Lock device
         if (containsAny(cmd, listOf("lock screen", "lock phone", "lock device", "اقفل الشاشه", "قفل الشاشه", "اقفل الجهاز"))) {
             return buildResult(rawTranscript, cmd, LinoIntentType.LOCK_DEVICE, 0.92f, lang, requiresConfirmation = true)
         }
 
-        // 10. Open Camera / Open App
+        // 10. Open Camera / Open Installed App ("افتح يوتيوب", "شغل الواتس", "وديني لليوتيوب", "افتح <app>")
         if (containsAny(cmd, listOf("open camera", "launch camera", "start camera", "camera", "افتح الكاميرا", "شغل الكاميرا", "الكاميرا", "كاميرا"))) {
             return buildResult(rawTranscript, cmd, LinoIntentType.OPEN_CAMERA, 0.95f, lang)
         }
+
         val appTarget = extractOpenAppTarget(cmd)
         if (appTarget != null) {
-            return buildResult(rawTranscript, cmd, LinoIntentType.OPEN_APP, 0.87f, lang, targetParameter = appTarget)
+            return buildResult(rawTranscript, cmd, LinoIntentType.OPEN_APP, 0.89f, lang, targetParameter = appTarget)
         }
         if (containsAny(cmd, listOf("open app", "launch app", "افتح تطبيق", "افتح البرنامج"))) {
             return LinoCommandInterpretation(
@@ -352,31 +420,82 @@ class LinoNluEngine(
     }
 
     private fun extractOpenAppTarget(cmd: String): String? {
-        val isOpenVerb = containsAny(cmd, listOf("open", "launch", "start", "افتح", "شغل"))
+        val isOpenVerb = containsAny(cmd, listOf("open", "launch", "start", "go to", "switch to", "take me to", "افتح", "شغل", "وديني", "روح", "ادخل"))
         if (!isOpenVerb) return null
-        val apps = mapOf(
+
+        val knownAliases = mapOf(
             "settings" to "settings",
             "الاعدادات" to "settings",
             "اعدادات" to "settings",
+            "الضبط" to "settings",
             "gallery" to "gallery",
             "photos" to "gallery",
             "المعرض" to "gallery",
             "الصور" to "gallery",
+            "جاليري" to "gallery",
             "browser" to "browser",
             "chrome" to "browser",
             "المتصفح" to "browser",
             "كروم" to "browser",
             "youtube" to "youtube",
             "يوتيوب" to "youtube",
+            "اليوتيوب" to "youtube",
+            "whatsapp" to "whatsapp",
+            "واتس" to "whatsapp",
+            "الواتس" to "whatsapp",
+            "واتساب" to "whatsapp",
+            "الواتساب" to "whatsapp",
+            "telegram" to "telegram",
+            "تليجرام" to "telegram",
+            "instagram" to "instagram",
+            "انستا" to "instagram",
+            "انستجرام" to "instagram",
+            "facebook" to "facebook",
+            "فيسبوك" to "facebook",
+            "فيس" to "facebook",
+            "tiktok" to "tiktok",
+            "تيكتوك" to "tiktok",
+            "spotify" to "spotify",
+            "سبوتيفاي" to "spotify",
+            "maps" to "maps",
+            "خرائط" to "maps",
             "files" to "files",
             "الملفات" to "files",
             "air control" to "air_control",
             "studio" to "studio"
         )
-        for ((k, v) in apps) {
+        for ((k, v) in knownAliases) {
             if (cmd.contains(k)) return v
         }
-        return null
+
+        // Dynamic fallback: extract remaining app name after verb and verify with InstalledAppResolver if available
+        val query = extractRemainingQueryAfterOpenVerb(cmd)
+        if (query.isBlank() || query in listOf("app", "تطبيق", "برنامج", "البرنامج")) return null
+        val resolved = installedAppResolver?.resolveApp(query)
+        return resolved?.packageName ?: query
+    }
+
+    private fun extractRemainingQueryAfterOpenVerb(cmd: String): String {
+        val prefixes = listOf(
+            "open ", "launch ", "start ", "go to ", "switch to ", "take me to ",
+            "افتح ", "شغل ", "وديني على ", "وديني ", "روح ل", "ادخل علي ", "ادخل على "
+        )
+        var remainder = cmd
+        for (p in prefixes) {
+            if (remainder.startsWith(p)) {
+                remainder = remainder.removePrefix(p).trim()
+                break
+            } else if (remainder.contains(" $p")) {
+                remainder = remainder.substringAfter(" $p").trim()
+                break
+            }
+        }
+        if (remainder.startsWith("لل") && remainder.length > 4) {
+            remainder = "ال" + remainder.removePrefix("لل")
+        } else if (remainder.startsWith("ل") && remainder.length > 4) {
+            remainder = remainder.removePrefix("ل")
+        }
+        return remainder.trim()
     }
 
     private fun isYesConfirmation(cmd: String): Boolean =

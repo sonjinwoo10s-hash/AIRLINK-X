@@ -221,4 +221,63 @@ class PairedDeviceRepository(private val dao: PairedDeviceDao) {
 
     suspend fun setTrusted(id: String, trusted: Boolean) = dao.setTrusted(id, trusted)
     suspend fun removeDevice(id: String) = dao.deleteById(id)
+    suspend fun clearAll() = dao.clearAll()
 }
+
+class SmartRoutineRepository(private val dao: SmartRoutineDao) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    val routinesFlow: Flow<List<com.example.airlinkx.core.domain.SmartRoutineConfig>> =
+        dao.observeRoutines().map { rows -> rows.map { it.toDomain() } }
+
+    suspend fun getAll(): List<com.example.airlinkx.core.domain.SmartRoutineConfig> =
+        dao.getAllRoutines().map { it.toDomain() }
+
+    suspend fun saveRoutine(config: com.example.airlinkx.core.domain.SmartRoutineConfig): Long =
+        dao.insert(config.toEntity())
+
+    suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
+
+    suspend fun updateLastTriggered(id: Long, timestampMs: Long) = dao.updateLastTriggered(id, timestampMs)
+
+    suspend fun deleteRoutine(id: Long) = dao.deleteById(id)
+
+    suspend fun clearAll() = dao.clearAll()
+
+    private fun SmartRoutineEntity.toDomain(): com.example.airlinkx.core.domain.SmartRoutineConfig {
+        val actions = runCatching {
+            json.decodeFromString<List<String>>(actionSequenceJson)
+                .mapNotNull { name -> runCatching { AirActionType.valueOf(name) }.getOrNull() }
+        }.getOrDefault(emptyList())
+        return com.example.airlinkx.core.domain.SmartRoutineConfig(
+            id = id,
+            name = name,
+            triggerType = runCatching {
+                com.example.airlinkx.core.domain.SmartRoutineTriggerType.valueOf(triggerType)
+            }.getOrDefault(com.example.airlinkx.core.domain.SmartRoutineTriggerType.MANUAL),
+            triggerValue = triggerValue,
+            conditionType = runCatching {
+                com.example.airlinkx.core.domain.SmartRoutineConditionType.valueOf(conditionType)
+            }.getOrDefault(com.example.airlinkx.core.domain.SmartRoutineConditionType.NONE),
+            actionSequence = actions,
+            actionParameter = actionParameter,
+            requiresConfirmation = requiresConfirmation,
+            enabled = enabled,
+            lastTriggeredMs = lastTriggeredMs
+        )
+    }
+
+    private fun com.example.airlinkx.core.domain.SmartRoutineConfig.toEntity(): SmartRoutineEntity = SmartRoutineEntity(
+        id = id,
+        name = name,
+        triggerType = triggerType.name,
+        triggerValue = triggerValue,
+        conditionType = conditionType.name,
+        actionSequenceJson = json.encodeToString(actionSequence.map { it.name }),
+        actionParameter = actionParameter,
+        requiresConfirmation = requiresConfirmation,
+        enabled = enabled,
+        lastTriggeredMs = lastTriggeredMs
+    )
+}
+

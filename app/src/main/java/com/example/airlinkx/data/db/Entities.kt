@@ -112,3 +112,16 @@ data class VoiceCommandEntity(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "smart_routines")
+data class SmartRoutineEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val triggerType: String,
+    val triggerValue: String,
+    val conditionType: String,
+    val actionSequenceJson: String,
+    val actionParameter: String,
+    val requiresConfirmation: Boolean,
+    val enabled: Boolean,
+    val lastTriggeredMs: Long = 0L
+)

@@ -16,7 +16,10 @@ import com.example.airlinkx.pointer.AirLinkAccessibilityService
 /**
  * Executes documented Android system controls honestly without faking success or bypassing OS restrictions.
  */
-class LinoSystemController(private val context: Context) {
+class LinoSystemController(
+    private val context: Context,
+    val appResolver: InstalledAppResolver = InstalledAppResolver(context)
+) {
 
     @Suppress("DEPRECATION")
     fun setWifiEnabled(
@@ -164,24 +167,29 @@ class LinoSystemController(private val context: Context) {
     }
 
     fun openAppTarget(target: String): LinoActionOutcome {
-        val intent: Intent? = when (target) {
-            "settings" -> Intent(Settings.ACTION_SETTINGS)
-            "gallery" -> Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY)
-            "browser" -> Intent(Intent.ACTION_VIEW, Uri.parse("https://"))
-            "youtube" -> context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+        val resolved = appResolver.resolveApp(target)
+        val intent: Intent? = when {
+            resolved?.packageName != null -> context.packageManager.getLaunchIntentForPackage(resolved.packageName)
+                ?: resolved.fallbackIntent
+            resolved?.fallbackIntent != null -> resolved.fallbackIntent
+            target == "settings" -> Intent(Settings.ACTION_SETTINGS)
+            target == "gallery" -> Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY)
+            target == "browser" -> Intent(Intent.ACTION_VIEW, Uri.parse("https://"))
+            target == "youtube" -> context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
                 ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com"))
-            else -> null
+            else -> context.packageManager.getLaunchIntentForPackage(target)
         }
 
+        val displayName = resolved?.displayLabel ?: target
         val launched = intent != null && launchIntentSafe(intent)
         return if (launched) {
-            LinoActionOutcome(true, true, "Opened $target.", "تم فتح $target.")
+            LinoActionOutcome(true, true, "Opened $displayName.", "تم فتح $displayName.")
         } else {
             LinoActionOutcome(
                 succeeded = false,
                 osConfirmed = false,
-                userMessageEn = "Unable to find a permitted app handler for \"$target\".",
-                userMessageAr = "تعذر العثور على تطبيق متاح لـ \"$target\"."
+                userMessageEn = "Unable to find an installed app handler for \"$displayName\".",
+                userMessageAr = "تعذر العثور على تطبيق مثبت لـ \"$displayName\"."
             )
         }
     }

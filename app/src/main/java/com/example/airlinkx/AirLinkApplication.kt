@@ -33,6 +33,7 @@ class AppContainer(val application: Application) {
     val actionLogDao = database.actionLogDao()
     val screenshotDao = database.screenshotRecordDao()
     val voiceCommandDao = database.voiceCommandDao()
+    val smartRoutineRepository = com.example.airlinkx.data.db.SmartRoutineRepository(database.smartRoutineDao())
 
     val capabilityInspector = DeviceCapabilityInspector(application)
     val modelManager = HandLandmarkerModelManager(application)
@@ -40,6 +41,12 @@ class AppContainer(val application: Application) {
     val conflictResolver = ActionConflictResolver()
     val actionDispatcher = AirActionDispatcher(application, actionLogDao)
     val pointerController = AirPointerController()
+    val smartRoutineEngine = com.example.airlinkx.action.SmartRoutineEngine(
+        context = application,
+        repository = smartRoutineRepository,
+        dispatcher = actionDispatcher
+    )
+    val companionRelayClient = com.example.airlinkx.connect.CompanionRelayClient()
 
     val linoAssistantController = com.example.airlinkx.voice.LinoAssistantController(
         context = application,
@@ -52,7 +59,15 @@ class AppContainer(val application: Application) {
 
     val browserReceiverServer = BrowserReceiverServer(application)
     val wifiDirectManager = WifiDirectManager(application)
-    val bluetoothManager = BluetoothTransferManager(application)
+    val bluetoothManager = BluetoothTransferManager(
+        context = application,
+        onTransferProgress = { item -> transferRepository.upsert(item) },
+        isPeerTrusted = { addr ->
+            val autoTrusted = preferencesRepository.preferencesFlow.first().autoAcceptTrustedDevices
+            if (!autoTrusted) return@BluetoothTransferManager false
+            pairedDeviceRepository.devicesFlow.first().any { it.hostAddress == addr && it.isTrusted }
+        }
+    )
 
     val lanTransport = LanDiscoveryAndTransport(
         context = application,

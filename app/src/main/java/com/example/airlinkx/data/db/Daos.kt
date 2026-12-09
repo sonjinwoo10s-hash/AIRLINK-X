@@ -77,6 +77,9 @@ interface PairedDeviceDao {
 
     @Query("DELETE FROM paired_devices WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM paired_devices")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -101,6 +104,9 @@ interface ScreenshotRecordDao {
 
     @Query("DELETE FROM screenshot_records WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM screenshot_records")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -115,3 +121,29 @@ interface VoiceCommandDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface SmartRoutineDao {
+    @Query("SELECT * FROM smart_routines ORDER BY id DESC")
+    fun observeRoutines(): Flow<List<SmartRoutineEntity>>
+
+    @Query("SELECT * FROM smart_routines ORDER BY id DESC")
+    suspend fun getAllRoutines(): List<SmartRoutineEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(routine: SmartRoutineEntity): Long
+
+    @Update
+    suspend fun update(routine: SmartRoutineEntity)
+
+    @Query("UPDATE smart_routines SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE smart_routines SET lastTriggeredMs = :timestampMs WHERE id = :id")
+    suspend fun updateLastTriggered(id: Long, timestampMs: Long)
+
+    @Query("DELETE FROM smart_routines WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM smart_routines")
+    suspend fun clearAll()
+}
