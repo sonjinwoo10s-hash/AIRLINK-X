@@ -2,11 +2,15 @@ package com.example.airlinkx.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
@@ -31,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Language
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,14 +56,18 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -67,6 +75,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.airlinkx.connect.BrowserServerState
 import com.example.airlinkx.connect.QrCodeEngine
@@ -82,6 +92,8 @@ import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Navy950
 import com.example.ui.theme.Rose400
 import com.example.ui.theme.Sky400
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -143,7 +155,9 @@ fun DeviceDiscoveryScreen(
             }
 
             // Discovered Peers List
-            val allPeers = (lanPeers + wifiDirectPeers + bluetoothPeers).distinctBy { it.id }
+            val allPeers = remember(lanPeers, wifiDirectPeers, bluetoothPeers) {
+                (lanPeers + wifiDirectPeers + bluetoothPeers).distinctBy { it.id }
+            }
             GlassCard {
                 Text("Discovered Peers (${allPeers.size})", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
@@ -242,6 +256,103 @@ fun QrPairingScreen(
         hasCamPerm = granted
     }
     var scannedRaw by remember { mutableStateOf("") }
+    var qrPreviewView by remember { mutableStateOf<PreviewView?>(null) }
+
+    LaunchedEffect(activeSession == null) {
+        if (activeSession == null) {
+            withContext(Dispatchers.IO) { onRefreshQr() }
+        }
+    }
+
+    // Bind & cleanly unbind CameraX QR scanner only while Scan tab is active & lifecycle is resumed
+    DisposableEffect(tabIndex, hasCamPerm, lifecycleOwner, qrPreviewView) {
+        val pv = qrPreviewView
+        if (tabIndex != 1 || !hasCamPerm || pv == null) {
+            onDispose { }
+        } else {
+            val executor = Executors.newSingleThreadExecutor { r ->
+                Thread(r, "AirLinkX-QRScanner").apply { isDaemon = true }
+            }
+            val mainExecutor = ContextCompat.getMainExecutor(context)
+            var cameraProvider: ProcessCameraProvider? = null
+            var isDisposed = false
+
+            fun bindCamera() {
+                if (isDisposed) return
+                val future = ProcessCameraProvider.getInstance(context)
+                future.addListener({
+                    if (isDisposed) return@addListener
+                    runCatching {
+                        val provider = future.get()
+                        cameraProvider = provider
+                        val preview = Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }
+                        val resolutionSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(640, 480),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            )
+                            .build()
+                        val analysis = ImageAnalysis.Builder()
+                            .setResolutionSelector(resolutionSelector)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                        var lastDecodeMs = 0L
+                        analysis.setAnalyzer(executor) { img ->
+                            try {
+                                val now = SystemClock.elapsedRealtime()
+                                if (now - lastDecodeMs >= 180L) {
+                                    lastDecodeMs = now
+                                    val text = QrCodeEngine.decodeFromImageProxy(img)
+                                    if (!text.isNullOrBlank()) {
+                                        mainExecutor.execute {
+                                            if (!isDisposed && text != scannedRaw) {
+                                                scannedRaw = text
+                                                onQrScanned(text)
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                img.close()
+                            }
+                        }
+                        provider.unbindAll()
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis
+                        )
+                    }
+                }, mainExecutor)
+            }
+
+            bindCamera()
+
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                        runCatching { cameraProvider?.unbindAll() }
+                    }
+                    Lifecycle.Event.ON_RESUME -> {
+                        bindCamera()
+                    }
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+
+            onDispose {
+                isDisposed = true
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                runCatching { cameraProvider?.unbindAll() }
+                cameraProvider = null
+                executor.shutdownNow()
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -259,9 +370,15 @@ fun QrPairingScreen(
             }
 
             if (tabIndex == 0) {
-                val session = activeSession ?: onRefreshQr()
-                val qrPayload = remember(session) { QrCodeEngine.encodePayload(session) }
-                val qrBitmap = remember(qrPayload) { QrCodeEngine.generateQrBitmap(qrPayload, 440).asImageBitmap() }
+                val session = activeSession
+                val qrPayload = remember(session) { session?.let { QrCodeEngine.encodePayload(it) } }
+                val qrBitmap by produceState<ImageBitmap?>(initialValue = null, qrPayload) {
+                    value = if (qrPayload != null) {
+                        withContext(Dispatchers.Default) {
+                            QrCodeEngine.generateQrBitmap(qrPayload, 440).asImageBitmap()
+                        }
+                    } else null
+                }
 
                 GlassCard(accentBorder = true) {
                     Column(
@@ -271,19 +388,28 @@ fun QrPairingScreen(
                     ) {
                         Box(
                             modifier = Modifier
+                                .size(244.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(androidx.compose.ui.graphics.Color.White)
-                                .padding(12.dp)
+                                .padding(12.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Image(bitmap = qrBitmap, contentDescription = "AirLink X Pairing QR", modifier = Modifier.size(220.dp))
+                            val bmp = qrBitmap
+                            if (bmp != null) {
+                                Image(bitmap = bmp, contentDescription = "AirLink X Pairing QR", modifier = Modifier.size(220.dp))
+                            } else {
+                                CircularProgressIndicator(color = Cyan400)
+                            }
                         }
-                        Text("PIN: ${session.pinCode}", style = MaterialTheme.typography.displaySmall, color = Cyan400)
-                        Text("LAN Endpoint: ${session.hostIp}:${session.port}", style = MaterialTheme.typography.labelSmall, color = Sky400)
-                        Text(
-                            text = if (session.isExpired()) s.pairingExpiredErr else "Session token active (5-min expiry, rate-limited).",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (session.isExpired()) Rose400 else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (session != null) {
+                            Text("PIN: ${session.pinCode}", style = MaterialTheme.typography.displaySmall, color = Cyan400)
+                            Text("LAN Endpoint: ${session.hostIp}:${session.port}", style = MaterialTheme.typography.labelSmall, color = Sky400)
+                            Text(
+                                text = if (session.isExpired()) s.pairingExpiredErr else "Session token active (5-min expiry, rate-limited).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (session.isExpired()) Rose400 else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         OutlinedButton(onClick = { onRefreshQr() }, modifier = Modifier.testTag("refresh_qr_btn")) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -310,31 +436,8 @@ fun QrPairingScreen(
                                 .background(Navy950)
                         ) {
                             AndroidView(
-                                factory = { ctx ->
-                                    val pv = PreviewView(ctx)
-                                    val executor = Executors.newSingleThreadExecutor()
-                                    val future = ProcessCameraProvider.getInstance(ctx)
-                                    future.addListener({
-                                        runCatching {
-                                            val provider = future.get()
-                                            val preview = Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }
-                                            val analysis = ImageAnalysis.Builder()
-                                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                                .build()
-                                            analysis.setAnalyzer(executor) { img ->
-                                                val text = QrCodeEngine.decodeFromImageProxy(img)
-                                                img.close()
-                                                if (!text.isNullOrBlank() && text != scannedRaw) {
-                                                    scannedRaw = text
-                                                    onQrScanned(text)
-                                                }
-                                            }
-                                            provider.unbindAll()
-                                            provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                                        }
-                                    }, ContextCompat.getMainExecutor(ctx))
-                                    pv
-                                },
+                                factory = { ctx -> PreviewView(ctx).also { qrPreviewView = it } },
+                                onRelease = { qrPreviewView = null },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -464,8 +567,10 @@ fun BrowserReceiverSetupScreen(
 
                 if (serverState.isRunning && serverState.url.isNotBlank()) {
                     Spacer(Modifier.height(14.dp))
-                    val qrBmp = remember(serverState.url) {
-                        QrCodeEngine.generateQrBitmap(serverState.url, 380).asImageBitmap()
+                    val qrBmp by produceState<ImageBitmap?>(initialValue = null, serverState.url) {
+                        value = withContext(Dispatchers.Default) {
+                            QrCodeEngine.generateQrBitmap(serverState.url, 380).asImageBitmap()
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -474,11 +579,18 @@ fun BrowserReceiverSetupScreen(
                     ) {
                         Box(
                             modifier = Modifier
+                                .size(166.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(androidx.compose.ui.graphics.Color.White)
-                                .padding(8.dp)
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Image(bitmap = qrBmp, contentDescription = "Browser Receiver QR", modifier = Modifier.size(150.dp))
+                            val bmp = qrBmp
+                            if (bmp != null) {
+                                Image(bitmap = bmp, contentDescription = "Browser Receiver QR", modifier = Modifier.size(150.dp))
+                            } else {
+                                CircularProgressIndicator(color = Cyan400, modifier = Modifier.size(28.dp))
+                            }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Open in any desktop or mobile browser:", style = MaterialTheme.typography.titleMedium)

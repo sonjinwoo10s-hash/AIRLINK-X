@@ -1,6 +1,7 @@
 package com.example.airlinkx.vision
 
 import android.content.Context
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,7 @@ class HandLandmarkerModelManager(private val context: Context) {
         const val OFFICIAL_MODEL_URL =
             "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
         private const val MIN_VALID_SIZE_BYTES = 1_000_000L
+        private const val PROGRESS_EMIT_INTERVAL_MS = 120L
     }
 
     sealed class ModelState {
@@ -34,10 +36,12 @@ class HandLandmarkerModelManager(private val context: Context) {
     private val _state = MutableStateFlow<ModelState>(ModelState.Checking)
     val state: StateFlow<ModelState> = _state.asStateFlow()
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     private fun localModelFile(): File = File(File(context.filesDir, "models"), MODEL_FILE_NAME)
 
@@ -66,11 +70,25 @@ class HandLandmarkerModelManager(private val context: Context) {
 
     fun loadModelByteBuffer(): ByteBuffer? {
         if (hasBundledAsset()) {
+            // Prefer memory-mapped AssetFileDescriptor if stored uncompressed; otherwise stream in 32KB chunks
+            runCatching {
+                context.assets.openFd(MODEL_FILE_NAME).use { afd ->
+                    FileInputStream(afd.fileDescriptor).use { fis ->
+                        return fis.channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength)
+                    }
+                }
+            }
             return runCatching {
-                val bytes = context.assets.open(MODEL_FILE_NAME).use { it.readBytes() }
-                ByteBuffer.allocateDirect(bytes.size).apply {
-                    put(bytes)
-                    rewind()
+                context.assets.open(MODEL_FILE_NAME).use { input ->
+                    val size = input.available().coerceAtLeast(1)
+                    val direct = ByteBuffer.allocateDirect(size)
+                    val buf = ByteArray(32 * 1024)
+                    var read: Int
+                    while (input.read(buf).also { read = it } != -1) {
+                        if (read > 0) direct.put(buf, 0, read)
+                    }
+                    direct.flip()
+                    direct
                 }
             }.getOrNull()
         }
@@ -98,6 +116,8 @@ class HandLandmarkerModelManager(private val context: Context) {
                 }
                 val body = response.body ?: error("Empty response body")
                 val total = body.contentLength()
+                var lastEmitMs = 0L
+                var lastPct = -1
                 body.byteStream().use { input ->
                     tmpFile.outputStream().buffered().use { output ->
                         val buf = ByteArray(32 * 1024)
@@ -107,7 +127,13 @@ class HandLandmarkerModelManager(private val context: Context) {
                             output.write(buf, 0, read)
                             copied += read
                             if (total > 0) {
-                                _state.value = ModelState.Downloading((copied.toFloat() / total).coerceIn(0f, 0.99f))
+                                val pct = ((copied * 100L) / total).toInt().coerceIn(0, 99)
+                                val now = SystemClock.elapsedRealtime()
+                                if (pct != lastPct && now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
+                                    lastPct = pct
+                                    lastEmitMs = now
+                                    _state.value = ModelState.Downloading((copied.toFloat() / total).coerceIn(0f, 0.99f))
+                                }
                             }
                         }
                     }

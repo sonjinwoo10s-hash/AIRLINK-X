@@ -19,6 +19,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.view.WindowManager
@@ -63,8 +64,18 @@ class AirScreenCaptureService : Service() {
     private var mediaRecorder: MediaRecorder? = null
     private var currentRecordingFile: File? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    @Volatile
+    private var isStopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        workerThread = HandlerThread("AirScreenCaptureWorker").apply { start() }
+        workerHandler = workerThread?.looper?.let { Handler(it) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -73,6 +84,7 @@ class AirScreenCaptureService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CAPTURE_SCREENSHOT, ACTION_START_RECORDING -> {
+                isStopping = false
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val dataIntent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
@@ -165,40 +177,48 @@ class AirScreenCaptureService : Service() {
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader = reader
         var captured = false
+        val bgHandler = workerHandler ?: mainHandler
 
         reader.setOnImageAvailableListener({ r ->
             if (captured) return@setOnImageAvailableListener
             val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
             captured = true
+            var fullBitmap: Bitmap? = null
+            var outputBitmap: Bitmap? = null
             try {
                 val plane = image.planes[0]
                 val buffer = plane.buffer
                 val pixelStride = plane.pixelStride
                 val rowStride = plane.rowStride
                 val rowPadding = rowStride - pixelStride * width
-                val fullBitmap = Bitmap.createBitmap(
-                    width + rowPadding / pixelStride,
-                    height,
-                    Bitmap.Config.ARGB_8888
-                )
+                val paddedWidth = width + rowPadding / pixelStride
+                fullBitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
                 fullBitmap.copyPixelsFromBuffer(buffer)
-                val cropped = Bitmap.createBitmap(fullBitmap, 0, 0, width, height)
-                fullBitmap.recycle()
+
+                outputBitmap = if (rowPadding == 0) {
+                    fullBitmap
+                } else {
+                    Bitmap.createBitmap(fullBitmap, 0, 0, width, height).also {
+                        fullBitmap.recycle()
+                        fullBitmap = null
+                    }
+                }
 
                 val outDir = File(filesDir, "screenshots").apply { mkdirs() }
                 val outFile = File(outDir, "airshot_${System.currentTimeMillis()}.png")
-                outFile.outputStream().buffered().use { os ->
-                    cropped.compress(Bitmap.CompressFormat.PNG, 100, os)
+                outFile.outputStream().buffered(32768).use { os ->
+                    outputBitmap?.compress(Bitmap.CompressFormat.PNG, 100, os)
                 }
-                cropped.recycle()
                 _lastCaptureEvent.value = CaptureEvent.ScreenshotCaptured(outFile, width, height)
             } catch (t: Throwable) {
                 _lastCaptureEvent.value = CaptureEvent.Error(t.message ?: "Screenshot decode failed")
             } finally {
+                outputBitmap?.recycle()
+                fullBitmap?.recycle()
                 image.close()
-                stopAllAndSelf()
+                mainHandler.post { stopAllAndSelf() }
             }
-        }, mainHandler)
+        }, bgHandler)
 
         virtualDisplay = mp.createVirtualDisplay(
             "AirLinkX_Grabshot",
@@ -208,7 +228,7 @@ class AirScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,
             null,
-            mainHandler
+            bgHandler
         )
     }
 
@@ -248,7 +268,7 @@ class AirScreenCaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 recorder.surface,
                 null,
-                mainHandler
+                workerHandler ?: mainHandler
             )
             recorder.start()
             _isRecording.value = true
@@ -259,6 +279,8 @@ class AirScreenCaptureService : Service() {
     }
 
     private fun stopAllAndSelf() {
+        if (isStopping) return
+        isStopping = true
         if (_isRecording.value) {
             runCatching { mediaRecorder?.stop() }
             currentRecordingFile?.takeIf { it.exists() && it.length() > 0 }?.let { file ->
@@ -280,6 +302,10 @@ class AirScreenCaptureService : Service() {
 
     override fun onDestroy() {
         stopAllAndSelf()
+        mainHandler.removeCallbacksAndMessages(null)
+        workerThread?.quitSafely()
+        workerThread = null
+        workerHandler = null
         super.onDestroy()
     }
 }

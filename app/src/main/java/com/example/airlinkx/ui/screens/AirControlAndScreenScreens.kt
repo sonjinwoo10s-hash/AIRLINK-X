@@ -1,7 +1,6 @@
 package com.example.airlinkx.ui.screens
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,6 +44,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,13 +56,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -74,7 +75,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.airlinkx.action.WorkspaceCommand
 import com.example.airlinkx.core.domain.AirActionType
-import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.data.db.ScreenshotRecordEntity
 import com.example.airlinkx.pointer.AirPointerState
@@ -85,13 +85,16 @@ import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.SectionHeader
 import com.example.airlinkx.ui.components.StatusPill
 import com.example.ui.theme.Cyan400
-import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Navy850
 import com.example.ui.theme.Navy950
 import com.example.ui.theme.Rose400
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+
+private val ANNOTATION_PREVIEW_STROKE = Stroke(width = 6f)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -263,9 +266,10 @@ fun ScreenshotWorkspaceScreen(
     val context = LocalContext.current
     var selected by remember(screenshots) { mutableStateOf(screenshots.firstOrNull()) }
     var annotationMode by remember { mutableStateOf(false) }
-    val strokes = remember { mutableStateListOf<AnnotationStroke>() }
-    var activePoints by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    val strokes = remember(selected?.id) { mutableStateListOf<AnnotationStroke>() }
+    var activePoints by remember(selected?.id) { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
     var imageVersion by remember { mutableIntStateOf(0) }
+    val drawPath = remember { Path() }
 
     Column(
         modifier = Modifier
@@ -322,58 +326,75 @@ fun ScreenshotWorkspaceScreen(
             // Editor / Preview Panel
             val current = selected
             if (current != null) {
-                val file = File(current.filePath)
+                val file = remember(current.filePath) { File(current.filePath) }
                 GlassCard {
                     Text(current.fileName, style = MaterialTheme.typography.titleMedium, color = Cyan400)
                     Spacer(Modifier.height(10.dp))
                     if (!current.isVideoRecording && file.exists()) {
-                        val bmp = remember(current.filePath, imageVersion) {
-                            BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                        val bmp by produceState<ImageBitmap?>(initialValue = null, current.filePath, imageVersion) {
+                            value = withContext(Dispatchers.IO) {
+                                ScreenshotEditor.decodeSampledPreview(file, 1080)?.asImageBitmap()
+                            }
                         }
-                        if (bmp != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(280.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Navy950)
-                                    .pointerInput(annotationMode) {
-                                        if (!annotationMode) return@pointerInput
-                                        detectDragGestures(
-                                            onDragStart = { pos ->
-                                                activePoints = listOf((pos.x / size.width) to (pos.y / size.height))
-                                            },
-                                            onDrag = { change, _ ->
-                                                activePoints = activePoints + ((change.position.x / size.width).coerceIn(0f, 1f) to (change.position.y / size.height).coerceIn(0f, 1f))
-                                            },
-                                            onDragEnd = {
-                                                if (activePoints.size >= 2) {
-                                                    strokes.add(AnnotationStroke(activePoints))
-                                                }
-                                                activePoints = emptyList()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(280.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Navy950)
+                                .pointerInput(annotationMode) {
+                                    if (!annotationMode) return@pointerInput
+                                    detectDragGestures(
+                                        onDragStart = { pos ->
+                                            activePoints = listOf((pos.x / size.width) to (pos.y / size.height))
+                                        },
+                                        onDrag = { change, _ ->
+                                            activePoints = activePoints + (
+                                                (change.position.x / size.width).coerceIn(0f, 1f) to
+                                                    (change.position.y / size.height).coerceIn(0f, 1f)
+                                                )
+                                        },
+                                        onDragEnd = {
+                                            if (activePoints.size >= 2) {
+                                                strokes.add(AnnotationStroke(activePoints))
                                             }
-                                        )
-                                    }
-                            ) {
+                                            activePoints = emptyList()
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val loadedBmp = bmp
+                            if (loadedBmp != null) {
                                 Image(
-                                    bitmap = bmp,
+                                    bitmap = loadedBmp,
                                     contentDescription = current.fileName,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    (strokes + AnnotationStroke(activePoints)).forEach { st ->
-                                        if (st.normalizedPoints.size >= 2) {
-                                            val p = Path()
-                                            val first = st.normalizedPoints.first()
-                                            p.moveTo(first.first * size.width, first.second * size.height)
-                                            st.normalizedPoints.drop(1).forEach { pt ->
-                                                p.lineTo(pt.first * size.width, pt.second * size.height)
+                                    for (st in strokes) {
+                                        val pts = st.normalizedPoints
+                                        if (pts.size >= 2) {
+                                            drawPath.reset()
+                                            drawPath.moveTo(pts[0].first * size.width, pts[0].second * size.height)
+                                            for (i in 1 until pts.size) {
+                                                drawPath.lineTo(pts[i].first * size.width, pts[i].second * size.height)
                                             }
-                                            drawPath(p, Cyan400, style = Stroke(width = 6f))
+                                            drawPath(drawPath, Cyan400, style = ANNOTATION_PREVIEW_STROKE)
                                         }
                                     }
+                                    if (activePoints.size >= 2) {
+                                        drawPath.reset()
+                                        drawPath.moveTo(activePoints[0].first * size.width, activePoints[0].second * size.height)
+                                        for (i in 1 until activePoints.size) {
+                                            drawPath.lineTo(activePoints[i].first * size.width, activePoints[i].second * size.height)
+                                        }
+                                        drawPath(drawPath, Cyan400, style = ANNOTATION_PREVIEW_STROKE)
+                                    }
                                 }
+                            } else {
+                                CircularProgressIndicator(color = Cyan400)
                             }
                         }
                     } else {

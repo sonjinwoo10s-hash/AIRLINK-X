@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +52,10 @@ class LanDiscoveryAndTransport(
 ) {
     companion object {
         const val SERVICE_TYPE = "_airlinkx._tcp."
+        private const val PROGRESS_EMIT_INTERVAL_MS = 200L
+        private const val DISCOVERY_AUTO_STOP_MS = 30_000L
+        private const val MAX_DISCOVERED_PEERS = 50
+        private val EMPTY_BYTES = ByteArray(0)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -71,6 +76,7 @@ class LanDiscoveryAndTransport(
 
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    private var discoveryTimeoutJob: Job? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var registeredServiceName: String = ""
@@ -80,11 +86,18 @@ class LanDiscoveryAndTransport(
 
     fun getLocalLanIp(): String {
         return runCatching {
-            NetworkInterface.getNetworkInterfaces()?.toList()
-                ?.flatMap { it.inetAddresses.toList() }
-                ?.firstOrNull { addr ->
-                    !addr.isLoopbackAddress && addr is Inet4Address && addr.isSiteLocalAddress
-                }?.hostAddress ?: "127.0.0.1"
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return "127.0.0.1"
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                val addresses = iface.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val addr = addresses.nextElement()
+                    if (!addr.isLoopbackAddress && addr is Inet4Address && addr.isSiteLocalAddress) {
+                        addr.hostAddress?.let { return it }
+                    }
+                }
+            }
+            "127.0.0.1"
         }.getOrDefault("127.0.0.1")
     }
 
@@ -93,6 +106,7 @@ class LanDiscoveryAndTransport(
             val ss = ServerSocket(0)
             serverSocket = ss
             _serverPort.value = ss.localPort
+            acceptJob?.cancel()
             acceptJob = scope.launch {
                 while (isActive && !ss.isClosed) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
@@ -143,7 +157,9 @@ class LanDiscoveryAndTransport(
                             channel = TransportChannel.LAN_TCP,
                             lastSeenMs = System.currentTimeMillis()
                         )
-                        val updated = _discoveredPeers.value.filterNot { it.id == peer.id } + peer
+                        val updated = (_discoveredPeers.value.filterNot { it.id == peer.id } + peer)
+                            .sortedByDescending { it.lastSeenMs }
+                            .take(MAX_DISCOVERED_PEERS)
                         _discoveredPeers.value = updated
                     }
                 })
@@ -159,9 +175,15 @@ class LanDiscoveryAndTransport(
         }
         discoveryListener = listener
         runCatching { mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+        discoveryTimeoutJob = scope.launch {
+            delay(DISCOVERY_AUTO_STOP_MS)
+            stopDiscovery()
+        }
     }
 
     fun stopDiscovery() {
+        discoveryTimeoutJob?.cancel()
+        discoveryTimeoutJob = null
         discoveryListener?.let { listener ->
             runCatching { nsdManager?.stopServiceDiscovery(listener) }
         }
@@ -170,6 +192,7 @@ class LanDiscoveryAndTransport(
 
     private fun registerNsdService(port: Int) {
         val mgr = nsdManager ?: return
+        registrationListener?.let { runCatching { mgr.unregisterService(it) } }
         val info = NsdServiceInfo().apply {
             serviceName = "AirLinkX-${Build.MODEL.take(16)}"
             serviceType = SERVICE_TYPE
@@ -220,109 +243,135 @@ class LanDiscoveryAndTransport(
         )
         onTransferProgress(item)
 
-        return runCatching {
-            val expectedSha = ChunkedFileProtocol.computeSha256ForLocal(context, staged)
-            item = item.copy(sha256Expected = expectedSha, status = TransferStatus.AWAITING_APPROVAL)
-            onTransferProgress(item)
+        return try {
+            runCatching {
+                val expectedSha = ChunkedFileProtocol.computeSha256ForLocal(context, staged)
+                item = item.copy(sha256Expected = expectedSha, status = TransferStatus.AWAITING_APPROVAL)
+                onTransferProgress(item)
 
-            val sessionKey = SecurityManager.deriveSessionAesKey(token)
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(peer.hostAddress, peer.port), 8000)
-                socket.soTimeout = 30000
-                val out = DataOutputStream(socket.getOutputStream().buffered())
-                val input = DataInputStream(socket.getInputStream().buffered())
+                val sessionKey = SecurityManager.deriveSessionAesKey(token)
+                Socket().use { socket ->
+                    socket.connect(InetSocketAddress(peer.hostAddress, peer.port), 8000)
+                    socket.soTimeout = 30000
+                    val out = DataOutputStream(socket.getOutputStream().buffered(65536))
+                    val input = DataInputStream(socket.getInputStream().buffered(65536))
 
-                // 1. Plaintext session token header length check then encrypted handshake
-                val handshake = TransferHandshake(
-                    transferId = transferId,
-                    token = token,
-                    senderName = "${Build.MANUFACTURER} ${Build.MODEL}",
-                    fileName = staged.fileName,
-                    mimeType = staged.mimeType,
-                    sizeBytes = staged.sizeBytes,
-                    sha256 = expectedSha
-                )
-                ChunkedFileProtocol.writeEncryptedFrame(out, json.encodeToString(handshake).toByteArray(), sessionKey)
+                    // 1. Encrypted handshake
+                    val handshake = TransferHandshake(
+                        transferId = transferId,
+                        token = token,
+                        senderName = "${Build.MANUFACTURER} ${Build.MODEL}",
+                        fileName = staged.fileName,
+                        mimeType = staged.mimeType,
+                        sizeBytes = staged.sizeBytes,
+                        sha256 = expectedSha
+                    )
+                    ChunkedFileProtocol.writeEncryptedFrame(
+                        out,
+                        json.encodeToString(handshake).toByteArray(),
+                        sessionKey
+                    )
 
-                // 2. Read receiver consent ack
-                val ackBytes = ChunkedFileProtocol.readEncryptedFrame(input, sessionKey)
-                val ack = json.decodeFromString<TransferHandshakeAck>(ackBytes.decodeToString())
-                if (!ack.accepted) {
-                    error(ack.reason.ifBlank { "Receiver rejected transfer" })
-                }
-
-                var offset = maxOf(resumeOffset, ack.resumeOffset).coerceIn(0L, staged.sizeBytes)
-                var lastTickMs = System.currentTimeMillis()
-                var bytesSinceTick = 0L
-
-                while (offset < staged.sizeBytes) {
-                    if (cancelFlags[transferId] == true) {
-                        item = item.copy(status = TransferStatus.CANCELED, bytesTransferred = offset)
-                        onTransferProgress(item)
-                        error("Canceled by user")
-                    }
-                    if (pauseFlags[transferId] == true) {
-                        item = item.copy(status = TransferStatus.PAUSED, bytesTransferred = offset)
-                        onTransferProgress(item)
-                        return@runCatching item
+                    // 2. Read receiver consent ack
+                    val ackBytes = ChunkedFileProtocol.readEncryptedFrame(input, sessionKey)
+                    val ack = json.decodeFromString<TransferHandshakeAck>(ackBytes.decodeToString())
+                    if (!ack.accepted) {
+                        error(ack.reason.ifBlank { "Receiver rejected transfer" })
                     }
 
-                    val chunk = ChunkedFileProtocol.readChunkAt(context, staged, offset)
-                    if (chunk.isEmpty()) break
-                    ChunkedFileProtocol.writeEncryptedFrame(out, chunk, sessionKey)
-                    offset += chunk.size
-                    bytesSinceTick += chunk.size
+                    var offset = maxOf(resumeOffset, ack.resumeOffset).coerceIn(0L, staged.sizeBytes)
+                    var lastTickMs = System.currentTimeMillis()
+                    var lastEmitMs = lastTickMs
+                    var bytesSinceTick = 0L
+                    val chunkBuffer = ByteArray(ChunkedFileProtocol.CHUNK_SIZE_BYTES)
 
-                    val now = System.currentTimeMillis()
-                    val elapsed = (now - lastTickMs).coerceAtLeast(1L)
-                    val speed = if (elapsed >= 250L) (bytesSinceTick * 1000L / elapsed).also {
-                        lastTickMs = now
-                        bytesSinceTick = 0L
-                    } else item.speedBytesPerSec
-                    val eta = if (speed > 0) (staged.sizeBytes - offset) / speed else 0L
+                    ChunkedFileProtocol.SequentialChunkReader(context, staged, offset).use { reader ->
+                        while (offset < staged.sizeBytes) {
+                            if (cancelFlags[transferId] == true) {
+                                item = item.copy(status = TransferStatus.CANCELED, bytesTransferred = offset)
+                                onTransferProgress(item)
+                                error("Canceled by user")
+                            }
+                            if (pauseFlags[transferId] == true) {
+                                out.flush()
+                                item = item.copy(status = TransferStatus.PAUSED, bytesTransferred = offset)
+                                onTransferProgress(item)
+                                return@runCatching item
+                            }
+
+                            val read = reader.readNext(chunkBuffer)
+                            if (read <= 0) break
+                            ChunkedFileProtocol.writeEncryptedFrame(
+                                out,
+                                chunkBuffer,
+                                read,
+                                sessionKey,
+                                flush = false
+                            )
+                            offset += read
+                            bytesSinceTick += read
+
+                            val now = System.currentTimeMillis()
+                            val elapsed = (now - lastTickMs).coerceAtLeast(1L)
+                            val speed = if (elapsed >= 250L) {
+                                (bytesSinceTick * 1000L / elapsed).also {
+                                    lastTickMs = now
+                                    bytesSinceTick = 0L
+                                }
+                            } else item.speedBytesPerSec
+                            val eta = if (speed > 0) (staged.sizeBytes - offset) / speed else 0L
+
+                            item = item.copy(
+                                bytesTransferred = offset,
+                                status = TransferStatus.TRANSFERRING,
+                                speedBytesPerSec = speed,
+                                etaSeconds = eta
+                            )
+                            if (now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS || offset >= staged.sizeBytes) {
+                                lastEmitMs = now
+                                onTransferProgress(item)
+                            }
+                        }
+                    }
+
+                    // Flush stream and send EOF sentinel empty frame
+                    out.flush()
+                    ChunkedFileProtocol.writeEncryptedFrame(out, EMPTY_BYTES, 0, sessionKey, flush = true)
+                    item = item.copy(status = TransferStatus.VERIFYING, bytesTransferred = offset)
+                    onTransferProgress(item)
+
+                    // 3. Wait for receiver SHA-256 verification confirmation
+                    val verifyBytes = ChunkedFileProtocol.readEncryptedFrame(input, sessionKey)
+                    val verify = json.decodeFromString<TransferVerifyResult>(verifyBytes.decodeToString())
+                    if (!verify.verified) {
+                        error("Receiver integrity check failed: ${verify.message}")
+                    }
 
                     item = item.copy(
-                        bytesTransferred = offset,
-                        status = TransferStatus.TRANSFERRING,
-                        speedBytesPerSec = speed,
-                        etaSeconds = eta
+                        status = TransferStatus.COMPLETED,
+                        sha256Verified = verify.receiverSha256,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = 0L
                     )
                     onTransferProgress(item)
+                    item
                 }
-
-                // EOF sentinel empty frame
-                ChunkedFileProtocol.writeEncryptedFrame(out, ByteArray(0), sessionKey)
-                item = item.copy(status = TransferStatus.VERIFYING, bytesTransferred = offset)
-                onTransferProgress(item)
-
-                // 3. Wait for receiver SHA-256 verification confirmation
-                val verifyBytes = ChunkedFileProtocol.readEncryptedFrame(input, sessionKey)
-                val verify = json.decodeFromString<TransferVerifyResult>(verifyBytes.decodeToString())
-                if (!verify.verified) {
-                    error("Receiver integrity check failed: ${verify.message}")
+            }.onFailure { err ->
+                if (item.status != TransferStatus.CANCELED && item.status != TransferStatus.PAUSED) {
+                    item = item.copy(status = TransferStatus.FAILED, errorMessage = err.message ?: "Transfer error")
+                    onTransferProgress(item)
                 }
-
-                item = item.copy(
-                    status = TransferStatus.COMPLETED,
-                    sha256Verified = verify.receiverSha256,
-                    speedBytesPerSec = 0L,
-                    etaSeconds = 0L
-                )
-                onTransferProgress(item)
-                item
             }
-        }.onFailure { err ->
-            if (item.status != TransferStatus.CANCELED && item.status != TransferStatus.PAUSED) {
-                item = item.copy(status = TransferStatus.FAILED, errorMessage = err.message ?: "Transfer error")
-                onTransferProgress(item)
-            }
+        } finally {
+            pauseFlags.remove(transferId)
+            cancelFlags.remove(transferId)
         }
     }
 
     private suspend fun handleIncomingClient(socket: Socket) {
         val remoteIp = socket.inetAddress?.hostAddress ?: "unknown"
         val session = _activeSession.value ?: run {
-            socket.close()
+            runCatching { socket.close() }
             return
         }
         val sessionKey = SecurityManager.deriveSessionAesKey(session.token)
@@ -331,8 +380,8 @@ class LanDiscoveryAndTransport(
 
         try {
             socket.soTimeout = 30000
-            val input = DataInputStream(socket.getInputStream().buffered())
-            val out = DataOutputStream(socket.getOutputStream().buffered())
+            val input = DataInputStream(socket.getInputStream().buffered(65536))
+            val out = DataOutputStream(socket.getOutputStream().buffered(65536))
 
             val handshakeBytes = ChunkedFileProtocol.readEncryptedFrame(input, sessionKey)
             val handshake = json.decodeFromString<TransferHandshake>(handshakeBytes.decodeToString())
@@ -408,16 +457,22 @@ class LanDiscoveryAndTransport(
             RandomAccessFile(stagingFile, "rw").use { raf ->
                 raf.seek(existingOffset)
                 var received = existingOffset
+                var lastEmitMs = System.currentTimeMillis()
                 while (true) {
                     val chunk = ChunkedFileProtocol.readEncryptedFrame(input, sessionKey)
                     if (chunk.isEmpty()) break
                     raf.write(chunk)
                     received += chunk.size
-                    currentItem = currentItem!!.copy(
+                    val updated = currentItem!!.copy(
                         bytesTransferred = received,
                         status = TransferStatus.TRANSFERRING
                     )
-                    onTransferProgress(currentItem!!)
+                    currentItem = updated
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS || received >= handshake.sizeBytes) {
+                        lastEmitMs = now
+                        onTransferProgress(updated)
+                    }
                 }
             }
 
@@ -483,7 +538,13 @@ class LanDiscoveryAndTransport(
         registrationListener?.let { runCatching { nsdManager?.unregisterService(it) } }
         registrationListener = null
         acceptJob?.cancel()
+        acceptJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
+        _serverPort.value = 0
+        pauseFlags.clear()
+        cancelFlags.clear()
+        _pendingConsent.value?.decision?.complete(false)
+        _pendingConsent.value = null
     }
 }

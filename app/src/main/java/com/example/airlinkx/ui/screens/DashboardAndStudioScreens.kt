@@ -94,6 +94,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.airlinkx.core.domain.ActionCategory
 import com.example.airlinkx.core.domain.AirActionType
@@ -628,13 +630,23 @@ private fun LinoAssistantHeroCard(
 
 @Composable
 private fun LinoWaveformBar(rms: Float, state: LinoState) {
-    val transition = rememberInfiniteTransition(label = "lino_wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "lino_wave_phase"
-    )
+    val isActiveWave = state == LinoState.WAKE_LISTENING ||
+        state == LinoState.COMMAND_LISTENING ||
+        state == LinoState.SPEAKING ||
+        state == LinoState.PROCESSING
+
+    val phase = if (isActiveWave) {
+        val transition = rememberInfiniteTransition(label = "lino_wave")
+        val animatedPhase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+            label = "lino_wave_phase"
+        )
+        animatedPhase
+    } else {
+        0f
+    }
 
     val activeColor = when (state) {
         LinoState.COMMAND_LISTENING -> Emerald400
@@ -735,9 +747,25 @@ fun LiveGestureStudioScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    visionEngine.stopCamera()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (cameraEnabled && hasCamPermission) {
+                        previewViewRef?.let { visionEngine.startCamera(lifecycleOwner, it, useFrontCamera) }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             visionEngine.stopCamera()
+            previewViewRef = null
         }
     }
 

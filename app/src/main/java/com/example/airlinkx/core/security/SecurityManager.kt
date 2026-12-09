@@ -27,8 +27,20 @@ object SecurityManager {
     private const val PAIRING_TTL_MS = 5 * 60 * 1000L
     private const val MAX_PAIRING_ATTEMPTS = 5
     private const val BASE64_URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    private val HEX_CHARS = charArrayOf(
+        '0', '1', '2', '3', '4', '5', '6', '7',
+        '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+    )
 
     private val secureRandom = SecureRandom()
+
+    private val aesGcmCipherLocal = object : ThreadLocal<Cipher>() {
+        override fun initialValue(): Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    }
+
+    private val sha256DigestLocal = object : ThreadLocal<MessageDigest>() {
+        override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-256")
+    }
 
     fun generatePairingSession(
         hostIp: String,
@@ -88,26 +100,47 @@ object SecurityManager {
     }
 
     fun deriveSessionAesKey(sharedToken: String): SecretKey {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = sha256DigestLocal.get()!!.apply { reset() }
         val keyBytes = digest.digest("AIRLINK_X_SESSION_V1:$sharedToken".toByteArray(Charsets.UTF_8))
         return SecretKeySpec(keyBytes, "AES")
     }
 
-    fun encryptAesGcm(plaintext: ByteArray, key: SecretKey): ByteArray {
-        val iv = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        val ciphertext = cipher.doFinal(plaintext)
-        return iv + ciphertext
+    fun encryptAesGcm(plaintext: ByteArray, key: SecretKey): ByteArray =
+        encryptAesGcm(plaintext, plaintext.size, key)
+
+    fun encryptAesGcm(plaintext: ByteArray, length: Int, key: SecretKey): ByteArray {
+        val cipher = aesGcmCipherLocal.get()!!
+        val out = ByteArray(GCM_IV_BYTES + length + 16)
+        // Generate 12-byte IV directly into the start of the output buffer
+        var r = secureRandom.nextLong()
+        for (i in 0 until 8) {
+            out[i] = (r and 0xFFL).toByte()
+            r = r ushr 8
+        }
+        var r2 = secureRandom.nextInt()
+        for (i in 8 until GCM_IV_BYTES) {
+            out[i] = (r2 and 0xFF).toByte()
+            r2 = r2 ushr 8
+        }
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, out, 0, GCM_IV_BYTES))
+        val written = cipher.doFinal(plaintext, 0, length, out, GCM_IV_BYTES)
+        val total = GCM_IV_BYTES + written
+        return if (total == out.size) out else out.copyOf(total)
     }
 
     fun decryptAesGcm(ivAndCiphertext: ByteArray, key: SecretKey): ByteArray {
         require(ivAndCiphertext.size >= GCM_IV_BYTES + 16) { "Ciphertext frame too short" }
-        val iv = ivAndCiphertext.copyOfRange(0, GCM_IV_BYTES)
-        val ciphertext = ivAndCiphertext.copyOfRange(GCM_IV_BYTES, ivAndCiphertext.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(ciphertext)
+        val cipher = aesGcmCipherLocal.get()!!
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            key,
+            GCMParameterSpec(GCM_TAG_BITS, ivAndCiphertext, 0, GCM_IV_BYTES)
+        )
+        return cipher.doFinal(
+            ivAndCiphertext,
+            GCM_IV_BYTES,
+            ivAndCiphertext.size - GCM_IV_BYTES
+        )
     }
 
     fun encryptWithAndroidKeystore(plaintext: ByteArray): ByteArray? {
@@ -141,21 +174,31 @@ object SecurityManager {
     }
 
     fun sha256(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }
+        val digest = sha256DigestLocal.get()!!.apply { reset() }
+        return toHexLower(digest.digest(bytes))
     }
 
     fun sha256(input: InputStream, bufferSize: Int = 65536): String {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = sha256DigestLocal.get()!!.apply { reset() }
         val buffer = ByteArray(bufferSize)
         var read: Int
         while (input.read(buffer).also { read = it } != -1) {
             if (read > 0) digest.update(buffer, 0, read)
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return toHexLower(digest.digest())
     }
 
     fun sha256(file: File): String = file.inputStream().buffered().use { sha256(it) }
+
+    private fun toHexLower(bytes: ByteArray): String {
+        val chars = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[v ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(chars)
+    }
 
     fun sanitizeFileName(rawName: String): String {
         val base = rawName.substringAfterLast('/').substringAfterLast('\\')

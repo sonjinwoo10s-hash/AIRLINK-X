@@ -1,7 +1,6 @@
 package com.example.airlinkx.voice
 
 import android.content.Context
-import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -59,7 +58,7 @@ class LinoTtsManager(
                 engine.language = Locale.US
             }
             val id = "lino_${UUID.randomUUID()}"
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         }
     }
 

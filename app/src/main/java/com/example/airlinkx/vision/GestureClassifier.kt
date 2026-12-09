@@ -24,7 +24,10 @@ object GestureClassifier {
             return StaticPoseClassification(GestureType.NONE, 0f, FingerMetrics())
         }
         val m = GestureMath.computeFingerMetrics(landmarks)
-        val nonThumbExtended = listOf(m.indexExtended, m.middleExtended, m.ringExtended, m.pinkyExtended).count { it }
+        val nonThumbExtended = (if (m.indexExtended) 1 else 0) +
+            (if (m.middleExtended) 1 else 0) +
+            (if (m.ringExtended) 1 else 0) +
+            (if (m.pinkyExtended) 1 else 0)
 
         // 1. Pinch: thumb & index tips close relative to palm span, while at least one finger is not curled into a fist
         if (m.pinchDistance < 0.36f && (m.indexExtended || m.middleExtended || m.ringExtended || m.pinkyExtended)) {

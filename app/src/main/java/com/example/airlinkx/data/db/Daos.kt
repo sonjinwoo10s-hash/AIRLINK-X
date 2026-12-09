@@ -48,7 +48,7 @@ interface GestureProfileDao {
 
 @Dao
 interface TransferRecordDao {
-    @Query("SELECT * FROM transfer_records ORDER BY timestampMs DESC")
+    @Query("SELECT * FROM transfer_records ORDER BY timestampMs DESC LIMIT 200")
     fun observeTransfers(): Flow<List<TransferRecordEntity>>
 
     @Query("SELECT * FROM transfer_records WHERE id = :id LIMIT 1")
@@ -93,7 +93,7 @@ interface ActionLogDao {
 
 @Dao
 interface ScreenshotRecordDao {
-    @Query("SELECT * FROM screenshot_records ORDER BY timestampMs DESC")
+    @Query("SELECT * FROM screenshot_records ORDER BY timestampMs DESC LIMIT 200")
     fun observeScreenshots(): Flow<List<ScreenshotRecordEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

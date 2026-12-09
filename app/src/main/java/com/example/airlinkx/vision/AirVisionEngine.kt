@@ -2,6 +2,7 @@ package com.example.airlinkx.vision
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.os.SystemClock
 import android.util.Size
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -39,6 +41,10 @@ class AirVisionEngine(
     private val context: Context,
     val modelManager: HandLandmarkerModelManager
 ) {
+    companion object {
+        private const val DIAGNOSTICS_THROTTLE_MS = 250L
+    }
+
     private val temporalEngine = TemporalGestureEngine()
 
     private val _diagnostics = MutableStateFlow(VisionDiagnostics())
@@ -51,15 +57,28 @@ class AirVisionEngine(
     val confirmedEvents: SharedFlow<ConfirmedGestureEvent> = _confirmedEvents.asSharedFlow()
 
     private var cameraExecutor: ExecutorService? = null
+    @Volatile
     private var handLandmarker: HandLandmarker? = null
+    private val initLock = Any()
+    private val bufferLock = Any()
     private var cameraProvider: ProcessCameraProvider? = null
     private var lastProcessedTimeMs = 0L
     private var lastVideoTimestampMs = 0L
+    private var lastDiagnosticsEmitMs = 0L
     private var frameCounter = 0
     private var fpsWindowStartMs = SystemClock.elapsedRealtime()
     private var currentFps = 0f
 
+    @Volatile
     private var powerMode: PowerMode = PowerMode.BALANCED
+
+    // Reusable per-frame buffers to prevent ~72 MB/sec Bitmap GC churn
+    private var reusableRgbaBitmap: Bitmap? = null
+    private var reusableRotatedBitmap: Bitmap? = null
+    private var reusableCanvas: Canvas? = null
+    private var reusablePackedBuffer: ByteBuffer? = null
+    private val reusableMatrix = Matrix()
+    private var lastRotationDegrees = -1
 
     fun updateSettings(sensitivity: Float, cooldownMs: Long, mode: PowerMode) {
         powerMode = mode
@@ -74,37 +93,40 @@ class AirVisionEngine(
             _diagnostics.value = _diagnostics.value.copy(modelReady = true, modelError = null)
             return true
         }
-        val state = modelManager.refreshStatus()
-        if (state !is HandLandmarkerModelManager.ModelState.Ready) {
-            _diagnostics.value = _diagnostics.value.copy(
-                modelReady = false,
-                modelError = "Model hand_landmarker.task not installed"
-            )
-            return false
-        }
-        return runCatching {
-            val buffer = modelManager.loadModelByteBuffer()
-                ?: error("Unable to map hand_landmarker.task")
-            val baseOptions = BaseOptions.builder()
-                .setModelAssetBuffer(buffer)
-                .build()
-            val options = HandLandmarker.HandLandmarkerOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.VIDEO)
-                .setNumHands(2)
-                .setMinHandDetectionConfidence(0.55f)
-                .setMinHandPresenceConfidence(0.55f)
-                .setMinTrackingConfidence(0.55f)
-                .build()
-            handLandmarker = HandLandmarker.createFromOptions(context, options)
-            _diagnostics.value = _diagnostics.value.copy(modelReady = true, modelError = null)
-            true
-        }.getOrElse { err ->
-            _diagnostics.value = _diagnostics.value.copy(
-                modelReady = false,
-                modelError = err.message ?: "HandLandmarker initialization failed"
-            )
-            false
+        synchronized(initLock) {
+            if (handLandmarker != null) return true
+            val state = modelManager.refreshStatus()
+            if (state !is HandLandmarkerModelManager.ModelState.Ready) {
+                _diagnostics.value = _diagnostics.value.copy(
+                    modelReady = false,
+                    modelError = "Model hand_landmarker.task not installed"
+                )
+                return false
+            }
+            return runCatching {
+                val buffer = modelManager.loadModelByteBuffer()
+                    ?: error("Unable to map hand_landmarker.task")
+                val baseOptions = BaseOptions.builder()
+                    .setModelAssetBuffer(buffer)
+                    .build()
+                val options = HandLandmarker.HandLandmarkerOptions.builder()
+                    .setBaseOptions(baseOptions)
+                    .setRunningMode(RunningMode.VIDEO)
+                    .setNumHands(2)
+                    .setMinHandDetectionConfidence(0.55f)
+                    .setMinHandPresenceConfidence(0.55f)
+                    .setMinTrackingConfidence(0.55f)
+                    .build()
+                handLandmarker = HandLandmarker.createFromOptions(context, options)
+                _diagnostics.value = _diagnostics.value.copy(modelReady = true, modelError = null)
+                true
+            }.getOrElse { err ->
+                _diagnostics.value = _diagnostics.value.copy(
+                    modelReady = false,
+                    modelError = err.message ?: "HandLandmarker initialization failed"
+                )
+                false
+            }
         }
     }
 
@@ -113,10 +135,19 @@ class AirVisionEngine(
         previewView: PreviewView,
         useFrontCamera: Boolean = true
     ) {
-        initializeLandmarkerIfReady()
-        if (cameraExecutor == null || cameraExecutor?.isShutdown == true) {
-            cameraExecutor = Executors.newSingleThreadExecutor()
+        val executor = synchronized(initLock) {
+            if (cameraExecutor == null || cameraExecutor?.isShutdown == true) {
+                Executors.newSingleThreadExecutor { r ->
+                    Thread(r, "AirVisionAnalyzer").apply { priority = Thread.NORM_PRIORITY }
+                }.also { cameraExecutor = it }
+            } else {
+                cameraExecutor!!
+            }
         }
+
+        // Load/map MediaPipe model off the Main thread
+        executor.execute { initializeLandmarkerIfReady() }
+
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             runCatching {
@@ -139,7 +170,7 @@ class AirVisionEngine(
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
 
-                analysis.setAnalyzer(cameraExecutor!!) { imageProxy ->
+                analysis.setAnalyzer(executor) { imageProxy ->
                     analyzeFrame(imageProxy, useFrontCamera)
                 }
 
@@ -167,6 +198,7 @@ class AirVisionEngine(
     fun stopCamera() {
         runCatching { cameraProvider?.unbindAll() }
         temporalEngine.reset()
+        recycleFrameBuffers()
         _latestFrame.value = null
         _diagnostics.value = _diagnostics.value.copy(
             isCameraActive = false,
@@ -177,12 +209,21 @@ class AirVisionEngine(
         )
     }
 
+    fun trimMemory() {
+        if (!_diagnostics.value.isCameraActive) {
+            recycleFrameBuffers()
+            _latestFrame.value = null
+        }
+    }
+
     fun release() {
         stopCamera()
-        runCatching { handLandmarker?.close() }
-        handLandmarker = null
-        runCatching { cameraExecutor?.shutdownNow() }
-        cameraExecutor = null
+        synchronized(initLock) {
+            runCatching { handLandmarker?.close() }
+            handLandmarker = null
+            runCatching { cameraExecutor?.shutdownNow() }
+            cameraExecutor = null
+        }
     }
 
     private fun analyzeFrame(imageProxy: ImageProxy, isFrontCamera: Boolean) {
@@ -192,29 +233,27 @@ class AirVisionEngine(
             PowerMode.BALANCED -> 50L    // ~20 fps
             PowerMode.PERFORMANCE -> 33L // ~30 fps
         }
-        if (nowMs - lastProcessedTimeMs < minIntervalMs) {
+        val landmarker = handLandmarker
+        if (landmarker == null || nowMs - lastProcessedTimeMs < minIntervalMs) {
             imageProxy.close()
             return
         }
         lastProcessedTimeMs = nowMs
 
+        var mpImage: com.google.mediapipe.framework.image.MPImage? = null
         try {
-            val landmarker = handLandmarker
-            if (landmarker == null) {
-                // Model missing: do not fabricate landmarks
-                return
-            }
             val startTime = SystemClock.elapsedRealtime()
-            val rawBitmap = imageProxy.toBitmap()
-            val rotatedBitmap = rotateBitmap(rawBitmap, imageProxy.imageInfo.rotationDegrees)
-            if (rotatedBitmap !== rawBitmap) rawBitmap.recycle()
+            val inputBitmap = synchronized(bufferLock) {
+                copyImageProxyToReusableBitmap(imageProxy)
+            }
 
-            val mpImage = BitmapImageBuilder(rotatedBitmap).build()
+            mpImage = BitmapImageBuilder(inputBitmap).build()
             val monotonicTs = maxOf(nowMs, lastVideoTimestampMs + 1L)
             lastVideoTimestampMs = monotonicTs
 
             val result = landmarker.detectForVideo(mpImage, monotonicTs)
-            rotatedBitmap.recycle()
+            mpImage.close()
+            mpImage = null
 
             val latency = SystemClock.elapsedRealtime() - startTime
             frameCounter++
@@ -228,18 +267,23 @@ class AirVisionEngine(
             if (hands.isEmpty()) {
                 val lostEvent = temporalEngine.onHandLost(nowMs)
                 if (lostEvent != null) _confirmedEvents.tryEmit(lostEvent)
-                _latestFrame.value = null
-                _diagnostics.value = _diagnostics.value.copy(
+                if (_latestFrame.value != null) _latestFrame.value = null
+                emitDiagnosticsThrottled(
+                    nowMs = nowMs,
                     fps = currentFps,
-                    latencyMs = latency,
-                    detectedHandCount = 0,
+                    latency = latency,
+                    handCount = 0,
                     trackingState = GestureLifecycleState.IDLE,
-                    currentGesture = GestureType.NONE,
-                    confidence = 0f
+                    gesture = GestureType.NONE,
+                    confidence = 0f,
+                    handedness = _diagnostics.value.handedness
                 )
             } else {
-                val primary = hands.first().mapIndexed { index, lm ->
-                    HandLandmarkPoint(index, lm.x(), lm.y(), lm.z())
+                val rawHand = hands.first()
+                val primary = ArrayList<HandLandmarkPoint>(rawHand.size)
+                for (index in rawHand.indices) {
+                    val lm = rawHand[index]
+                    primary.add(HandLandmarkPoint(index, lm.x(), lm.y(), lm.z()))
                 }
                 val handednessCategory = result.handednesses().firstOrNull()?.firstOrNull()
                 val handedness = when (handednessCategory?.categoryName()?.lowercase()) {
@@ -257,30 +301,136 @@ class AirVisionEngine(
                     mirrorXForFrontCamera = isFrontCamera
                 )
                 _latestFrame.value = frame
-                events.forEach { _confirmedEvents.tryEmit(it) }
-                _diagnostics.value = _diagnostics.value.copy(
+                for (i in events.indices) {
+                    _confirmedEvents.tryEmit(events[i])
+                }
+                emitDiagnosticsThrottled(
+                    nowMs = nowMs,
                     fps = currentFps,
-                    latencyMs = latency,
-                    detectedHandCount = hands.size,
+                    latency = latency,
+                    handCount = hands.size,
                     trackingState = frame.lifecycleState,
-                    currentGesture = frame.gesture,
+                    gesture = frame.gesture,
                     confidence = frame.gestureConfidence,
-                    handedness = handedness,
-                    lastError = null
+                    handedness = handedness
                 )
             }
         } catch (t: Throwable) {
             _diagnostics.value = _diagnostics.value.copy(
                 lastError = t.message ?: "Frame analysis error"
             )
+            lastDiagnosticsEmitMs = nowMs
         } finally {
+            runCatching { mpImage?.close() }
             imageProxy.close()
         }
     }
 
-    private fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap {
-        if (rotationDegrees == 0) return source
-        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    private fun emitDiagnosticsThrottled(
+        nowMs: Long,
+        fps: Float,
+        latency: Long,
+        handCount: Int,
+        trackingState: GestureLifecycleState,
+        gesture: GestureType,
+        confidence: Float,
+        handedness: HandednessType
+    ) {
+        val cur = _diagnostics.value
+        val stateChanged = cur.detectedHandCount != handCount ||
+            cur.trackingState != trackingState ||
+            cur.currentGesture != gesture ||
+            cur.lastError != null
+        if (!stateChanged && nowMs - lastDiagnosticsEmitMs < DIAGNOSTICS_THROTTLE_MS) {
+            return
+        }
+        lastDiagnosticsEmitMs = nowMs
+        _diagnostics.value = cur.copy(
+            fps = fps,
+            latencyMs = latency,
+            detectedHandCount = handCount,
+            trackingState = trackingState,
+            currentGesture = gesture,
+            confidence = confidence,
+            handedness = handedness,
+            lastError = null
+        )
+    }
+
+    private fun copyImageProxyToReusableBitmap(imageProxy: ImageProxy): Bitmap {
+        val width = imageProxy.width
+        val height = imageProxy.height
+        val plane = imageProxy.planes[0]
+        val srcBuf = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+
+        var rgba = reusableRgbaBitmap
+        if (rgba == null || rgba.isRecycled || rgba.width != width || rgba.height != height) {
+            rgba?.recycle()
+            rgba = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            reusableRgbaBitmap = rgba
+        }
+
+        srcBuf.rewind()
+        val expectedRowBytes = width * 4
+        if (pixelStride == 4 && rowStride == expectedRowBytes) {
+            rgba.copyPixelsFromBuffer(srcBuf)
+        } else {
+            val requiredSize = expectedRowBytes * height
+            var packed = reusablePackedBuffer
+            if (packed == null || packed.capacity() < requiredSize) {
+                packed = ByteBuffer.allocateDirect(requiredSize)
+                reusablePackedBuffer = packed
+            }
+            packed.clear()
+            val rowScratch = ByteArray(expectedRowBytes)
+            for (row in 0 until height) {
+                srcBuf.position(row * rowStride)
+                srcBuf.get(rowScratch, 0, expectedRowBytes)
+                packed.put(rowScratch)
+            }
+            packed.flip()
+            rgba.copyPixelsFromBuffer(packed)
+        }
+
+        val rotation = imageProxy.imageInfo.rotationDegrees
+        if (rotation == 0) {
+            return rgba
+        }
+
+        val targetW = if (rotation == 90 || rotation == 270) height else width
+        val targetH = if (rotation == 90 || rotation == 270) width else height
+        var rotated = reusableRotatedBitmap
+        var canvas = reusableCanvas
+        if (rotated == null || rotated.isRecycled || rotated.width != targetW || rotated.height != targetH) {
+            rotated?.recycle()
+            rotated = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            reusableRotatedBitmap = rotated
+            canvas = Canvas(rotated)
+            reusableCanvas = canvas
+            lastRotationDegrees = -1
+        }
+        if (lastRotationDegrees != rotation) {
+            reusableMatrix.reset()
+            reusableMatrix.postTranslate(-width / 2f, -height / 2f)
+            reusableMatrix.postRotate(rotation.toFloat())
+            reusableMatrix.postTranslate(targetW / 2f, targetH / 2f)
+            lastRotationDegrees = rotation
+        }
+        canvas!!.drawBitmap(rgba, reusableMatrix, null)
+        return rotated
+    }
+
+    private fun recycleFrameBuffers() {
+        synchronized(bufferLock) {
+            runCatching { reusableRgbaBitmap?.recycle() }
+            reusableRgbaBitmap = null
+            runCatching { reusableRotatedBitmap?.recycle() }
+            reusableRotatedBitmap = null
+            reusableCanvas = null
+            reusablePackedBuffer = null
+            lastRotationDegrees = -1
+        }
     }
 }

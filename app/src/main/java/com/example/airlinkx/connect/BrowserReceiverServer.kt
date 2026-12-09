@@ -54,6 +54,12 @@ data class BrowserServerState(
  */
 class BrowserReceiverServer(private val context: Context) {
 
+    companion object {
+        private const val MAX_HEADER_LINES = 64
+        private const val MAX_STAGED_OFFERS = 64
+        private const val MAX_SEEN_CLIENTS = 128
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -67,6 +73,11 @@ class BrowserReceiverServer(private val context: Context) {
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
     private var activeSession: PairingSession? = null
+
+    @Volatile
+    private var cachedHtmlDeviceName: String? = null
+    @Volatile
+    private var cachedHtmlBytes: ByteArray? = null
 
     fun start(lanIp: String): PairingSession {
         stop()
@@ -98,6 +109,7 @@ class BrowserReceiverServer(private val context: Context) {
 
     fun stop() {
         acceptJob?.cancel()
+        acceptJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
         seenClients.clear()
@@ -105,6 +117,13 @@ class BrowserReceiverServer(private val context: Context) {
     }
 
     fun publishStagedFile(staged: StagedLocalFile): BrowserTransferOffer {
+        if (offerMap.size >= MAX_STAGED_OFFERS) {
+            val oldestKey = offerMap.keys.firstOrNull()
+            if (oldestKey != null) {
+                offerMap.remove(oldestKey)
+                stagedItems.remove(oldestKey)
+            }
+        }
         val sha = ChunkedFileProtocol.computeSha256ForLocal(context, staged)
         val offer = BrowserTransferOffer(
             id = staged.id,
@@ -120,39 +139,65 @@ class BrowserReceiverServer(private val context: Context) {
         return offer
     }
 
+    fun unpublishStagedFile(stagedId: String) {
+        val removedOffer = offerMap.remove(stagedId)
+        stagedItems.remove(stagedId)
+        if (removedOffer != null) {
+            _state.value = _state.value.copy(offers = offerMap.values.toList())
+        }
+    }
+
+    private fun getCachedHtmlBytes(deviceName: String): ByteArray {
+        val existing = cachedHtmlBytes
+        if (existing != null && cachedHtmlDeviceName == deviceName) {
+            return existing
+        }
+        val bytes = buildReceiverWebHtml(deviceName).toByteArray(Charsets.UTF_8)
+        cachedHtmlDeviceName = deviceName
+        cachedHtmlBytes = bytes
+        return bytes
+    }
+
     private fun handleHttpRequest(socket: Socket) {
         try {
-            socket.soTimeout = 15000
+            socket.soTimeout = 10000
             val clientIp = socket.inetAddress?.hostAddress ?: "browser"
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8), 8192)
             val requestLine = reader.readLine() ?: return
+            if (requestLine.length > 4096) return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
             val method = parts[0]
             val fullTarget = parts[1]
-            // Drain headers
-            while (true) {
+            // Drain bounded headers to prevent unbounded memory consumption
+            var headerLines = 0
+            while (headerLines < MAX_HEADER_LINES) {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) break
+                headerLines++
             }
 
             val path = fullTarget.substringBefore('?')
             val query = fullTarget.substringAfter('?', "")
-            val params = query.split("&").mapNotNull { kv ->
-                val idx = kv.indexOf('=')
-                if (idx > 0) {
-                    URLDecoder.decode(kv.substring(0, idx), "UTF-8") to URLDecoder.decode(kv.substring(idx + 1), "UTF-8")
-                } else null
-            }.toMap()
+            val params = if (query.isEmpty()) {
+                emptyMap()
+            } else {
+                query.split("&").mapNotNull { kv ->
+                    val idx = kv.indexOf('=')
+                    if (idx > 0) {
+                        URLDecoder.decode(kv.substring(0, idx), "UTF-8") to URLDecoder.decode(kv.substring(idx + 1), "UTF-8")
+                    } else null
+                }.toMap()
+            }
 
             val providedToken = params["token"].orEmpty()
             val session = activeSession
 
-            val out = BufferedOutputStream(socket.getOutputStream())
+            val out = BufferedOutputStream(socket.getOutputStream(), 65536)
 
             if (path == "/" || path == "/index.html") {
-                val html = buildReceiverWebHtml(session?.deviceName ?: "AirLink X")
-                writeHttpResponse(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                val htmlBytes = getCachedHtmlBytes(session?.deviceName ?: "AirLink X")
+                writeHttpResponse(out, 200, "text/html; charset=utf-8", htmlBytes)
                 return
             }
 
@@ -167,7 +212,7 @@ class BrowserReceiverServer(private val context: Context) {
                 return
             }
 
-            if (seenClients.add(clientIp)) {
+            if (seenClients.size < MAX_SEEN_CLIENTS && seenClients.add(clientIp)) {
                 _state.value = _state.value.copy(connectedBrowsersCount = seenClients.size)
             }
 

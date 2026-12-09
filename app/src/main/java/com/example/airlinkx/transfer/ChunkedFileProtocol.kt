@@ -6,9 +6,12 @@ import android.os.StatFs
 import android.provider.OpenableColumns
 import com.example.airlinkx.core.security.SecurityManager
 import kotlinx.serialization.Serializable
+import java.io.BufferedInputStream
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.RandomAccessFile
 import javax.crypto.SecretKey
 
@@ -76,12 +79,11 @@ object ChunkedFileProtocol {
             val dot = clean.lastIndexOf('.')
             val base = if (dot > 0) clean.substring(0, dot) else clean
             val ext = if (dot > 0) clean.substring(dot) else ""
-            var idx = 1
-            while (true) {
+            for (idx in 1..10_000) {
                 val alt = File(dir, "${base}_($idx)$ext")
                 if (!alt.exists()) return alt to false
-                idx++
             }
+            return File(dir, "${base}_${System.currentTimeMillis()}$ext") to false
         }
         return candidate to false
     }
@@ -89,7 +91,13 @@ object ChunkedFileProtocol {
     fun inspectUri(context: Context, uri: Uri): StagedLocalFile {
         var name = "shared_file_${System.currentTimeMillis()}"
         var size = 0L
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
             val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
             if (cursor.moveToFirst()) {
@@ -116,13 +124,28 @@ object ChunkedFileProtocol {
         } ?: error("Cannot open input stream for $uri")
     }
 
-    fun writeEncryptedFrame(out: DataOutputStream, payload: ByteArray, key: SecretKey) {
-        val encrypted = SecurityManager.encryptAesGcm(payload, key)
+    fun writeEncryptedFrame(
+        out: DataOutputStream,
+        payload: ByteArray,
+        key: SecretKey,
+        flush: Boolean = true
+    ) {
+        writeEncryptedFrame(out, payload, payload.size, key, flush)
+    }
+
+    fun writeEncryptedFrame(
+        out: DataOutputStream,
+        payload: ByteArray,
+        length: Int,
+        key: SecretKey,
+        flush: Boolean = true
+    ) {
+        val encrypted = SecurityManager.encryptAesGcm(payload, length, key)
         require(encrypted.size <= MAX_FRAME_BYTES) { "Frame exceeds safety limit" }
         out.writeInt(MAGIC_HEADER)
         out.writeInt(encrypted.size)
         out.write(encrypted)
-        out.flush()
+        if (flush) out.flush()
     }
 
     fun readEncryptedFrame(input: DataInputStream, key: SecretKey): ByteArray {
@@ -136,7 +159,71 @@ object ChunkedFileProtocol {
     }
 
     /**
-     * Streams chunks from [sourceFile] or [uri] starting at [offset] up to [CHUNK_SIZE_BYTES].
+     * Sequential buffered reader that opens the backing [File] or SAF [Uri] once and reads
+     * chunks sequentially into a caller-supplied buffer (O(N) instead of re-opening and skipping
+     * from offset 0 on every chunk).
+     */
+    class SequentialChunkReader(
+        context: Context,
+        staged: StagedLocalFile,
+        startOffset: Long
+    ) : Closeable {
+        private val raf: RandomAccessFile?
+        private val stream: InputStream?
+
+        init {
+            if (staged.file != null) {
+                raf = RandomAccessFile(staged.file, "r").apply {
+                    if (startOffset > 0L) seek(startOffset)
+                }
+                stream = null
+            } else {
+                raf = null
+                val raw = staged.uri?.let { context.contentResolver.openInputStream(it) }
+                stream = raw?.let { BufferedInputStream(it, 65536) }
+                if (stream != null && startOffset > 0L) {
+                    var skipped = 0L
+                    while (skipped < startOffset) {
+                        val s = stream.skip(startOffset - skipped)
+                        if (s <= 0L) {
+                            if (stream.read() == -1) break
+                            skipped++
+                        } else {
+                            skipped += s
+                        }
+                    }
+                }
+            }
+        }
+
+        fun readNext(buffer: ByteArray): Int {
+            raf?.let { f ->
+                var total = 0
+                while (total < buffer.size) {
+                    val r = f.read(buffer, total, buffer.size - total)
+                    if (r <= 0) break
+                    total += r
+                }
+                return total
+            }
+            val s = stream ?: return 0
+            var total = 0
+            while (total < buffer.size) {
+                val r = s.read(buffer, total, buffer.size - total)
+                if (r <= 0) break
+                total += r
+            }
+            return total
+        }
+
+        override fun close() {
+            runCatching { raf?.close() }
+            runCatching { stream?.close() }
+        }
+    }
+
+    /**
+     * Random-access helper kept for single-chunk lookups; prefer [SequentialChunkReader] for streaming.
      */
     fun readChunkAt(
         context: Context,

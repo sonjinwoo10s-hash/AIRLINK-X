@@ -86,7 +86,11 @@ data class FingerMetrics(
     val palmDirection: PalmDirection = PalmDirection.UNKNOWN
 ) {
     val extendedCount: Int
-        get() = listOf(thumbExtended, indexExtended, middleExtended, ringExtended, pinkyExtended).count { it }
+        get() = (if (thumbExtended) 1 else 0) +
+            (if (indexExtended) 1 else 0) +
+            (if (middleExtended) 1 else 0) +
+            (if (ringExtended) 1 else 0) +
+            (if (pinkyExtended) 1 else 0)
 }
 
 @Serializable

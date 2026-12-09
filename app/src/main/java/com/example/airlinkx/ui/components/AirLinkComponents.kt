@@ -164,6 +164,8 @@ private val HAND_CONNECTIONS = listOf(
     9 to 13, 13 to 14, 14 to 15, 15 to 16,
     13 to 17, 0 to 17, 17 to 18, 18 to 19, 19 to 20
 )
+private val TIP_RING_STROKE = Stroke(width = 2f)
+private val POINTER_RING_STROKE = Stroke(width = 3.5f)
 
 @Composable
 fun HandLandmarkOverlay(
@@ -187,18 +189,23 @@ fun HandLandmarkOverlay(
             )
         }
         pts.forEach { pt ->
-            val isTip = pt.index in setOf(4, 8, 12, 16, 20)
+            val isTip = when (pt.index) {
+                4, 8, 12, 16, 20 -> true
+                else -> false
+            }
+            val cx = pt.x * w
+            val cy = pt.y * h
             drawCircle(
                 color = if (isTip) Color.White else Sky400,
                 radius = if (isTip) 8f else 5.5f,
-                center = Offset(pt.x * w, pt.y * h)
+                center = Offset(cx, cy)
             )
             if (isTip) {
                 drawCircle(
                     color = Cyan400,
                     radius = 12f,
-                    center = Offset(pt.x * w, pt.y * h),
-                    style = Stroke(width = 2f)
+                    center = Offset(cx, cy),
+                    style = TIP_RING_STROKE
                 )
             }
         }
@@ -224,7 +231,7 @@ fun AirPointerOverlay(
             color = outerColor,
             radius = if (pointer.isPinching) 12f else 15f,
             center = Offset(cx, cy),
-            style = Stroke(width = 3.5f)
+            style = POINTER_RING_STROKE
         )
         drawCircle(
             color = Color.White,

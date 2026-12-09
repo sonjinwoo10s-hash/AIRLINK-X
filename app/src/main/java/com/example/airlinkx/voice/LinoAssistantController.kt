@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * Central LINO coordinator linking NLU, TTS feedback, OS controls,
@@ -55,6 +57,7 @@ class LinoAssistantController(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val wakeWordDetector = LinoWakeWordDetector()
 
     private val _uiState = MutableStateFlow(LinoUiState())
     val uiState: StateFlow<LinoUiState> = _uiState.asStateFlow()
@@ -79,11 +82,11 @@ class LinoAssistantController(
     }
 
     init {
-        refreshEnvironmentFlags()
+        scope.launch(Dispatchers.IO) { refreshEnvironmentFlags() }
         scope.launch {
             prefsRepo.preferencesFlow.collect { prefs ->
                 currentPrefs = prefs
-                refreshEnvironmentFlags()
+                refreshEnvironmentFlagsAsync()
                 _uiState.update { cur ->
                     val nextState = when {
                         cur.state == LinoState.SPEAKING ||
@@ -103,6 +106,12 @@ class LinoAssistantController(
                     )
                 }
             }
+        }
+    }
+
+    private fun refreshEnvironmentFlagsAsync() {
+        scope.launch(Dispatchers.IO) {
+            refreshEnvironmentFlags()
         }
     }
 
@@ -131,7 +140,10 @@ class LinoAssistantController(
     }
 
     fun onAudioRmsUpdated(rms: Float) {
-        _uiState.update { it.copy(audioLevelRms = rms.coerceIn(0f, 1f)) }
+        val clamped = rms.coerceIn(0f, 1f)
+        val currentRms = _uiState.value.audioLevelRms
+        if (clamped == currentRms || (clamped > 0f && abs(clamped - currentRms) < 0.03f)) return
+        _uiState.update { it.copy(audioLevelRms = clamped) }
     }
 
     fun onMicrophoneConflict(inUse: Boolean) {
@@ -233,24 +245,30 @@ class LinoAssistantController(
 
         _uiState.update { it.copy(state = LinoState.PROCESSING, lastTranscript = cleaned, lastError = null) }
 
-        val wakeCheck = LinoWakeWordDetector().detect(cleaned, currentPrefs.linoWakeWord)
-        if (requireWakeWordIfAmbient && !wakeCheck.detected && _uiState.value.pendingConfirmation == null) {
-            restoreRestingState()
-            return
-        }
-
+        val customWake = currentPrefs.linoWakeWord
+        val threshold = currentPrefs.linoConfidenceThreshold
         val currentContext = _uiState.value.context
         val awaitingConfirm = _uiState.value.pendingConfirmation != null
-        val interpretation = nluEngine.interpret(
-            rawTranscript = cleaned,
-            customWakeWord = currentPrefs.linoWakeWord,
-            context = currentContext,
-            nowMs = System.currentTimeMillis(),
-            awaitingConfirmation = awaitingConfirm,
-            confidenceThreshold = currentPrefs.linoConfidenceThreshold
-        )
 
         scope.launch {
+            val interpretation = withContext(Dispatchers.Default) {
+                val wakeCheck = wakeWordDetector.detect(cleaned, customWake)
+                if (requireWakeWordIfAmbient && !wakeCheck.detected && !awaitingConfirm) {
+                    return@withContext null
+                }
+                nluEngine.interpret(
+                    rawTranscript = cleaned,
+                    customWakeWord = customWake,
+                    context = currentContext,
+                    nowMs = System.currentTimeMillis(),
+                    awaitingConfirmation = awaitingConfirm,
+                    confidenceThreshold = threshold
+                )
+            }
+            if (interpretation == null) {
+                restoreRestingState()
+                return@launch
+            }
             handleInterpretation(interpretation, source)
         }
     }
@@ -497,18 +515,20 @@ class LinoAssistantController(
         succeeded: Boolean,
         resultMsg: String
     ) {
-        voiceCommandDao.insert(
-            VoiceCommandEntity(
-                transcript = interp.rawTranscript,
-                normalizedCommand = interp.normalizedText,
-                intent = interp.intent.name,
-                source = source,
-                languageCode = interp.languageCode,
-                confidence = interp.confidence,
-                succeeded = succeeded,
-                resultMessage = resultMsg
+        withContext(Dispatchers.IO) {
+            voiceCommandDao.insert(
+                VoiceCommandEntity(
+                    transcript = interp.rawTranscript,
+                    normalizedCommand = interp.normalizedText,
+                    intent = interp.intent.name,
+                    source = source,
+                    languageCode = interp.languageCode,
+                    confidence = interp.confidence,
+                    succeeded = succeeded,
+                    resultMessage = resultMsg
+                )
             )
-        )
+        }
     }
 
     private fun respond(text: String, languageCode: String) {

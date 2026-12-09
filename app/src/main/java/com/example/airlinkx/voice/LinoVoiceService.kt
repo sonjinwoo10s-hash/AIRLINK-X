@@ -21,6 +21,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -38,6 +40,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * Foreground Microphone Service (`foregroundServiceType="microphone"`) for opt-in LINO listening.
@@ -60,6 +63,8 @@ class LinoVoiceService : Service() {
         const val ACTION_RESUME = "com.example.airlinkx.LINO_RESUME"
         const val ACTION_STOP = "com.example.airlinkx.LINO_STOP"
         const val EXTRA_WAKE_WORD = "extra_wake_word"
+
+        private const val RMS_UI_THROTTLE_MS = 75L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -73,8 +78,11 @@ class LinoVoiceService : Service() {
     private var singleShotCommandMode = false
     private var wakeWord = "LINO"
     private var backoffMs = 900L
+    private var lastRmsEmitMs = 0L
+    private var lastRmsValue = -1f
 
     private var audioManager: AudioManager? = null
+    private var powerManager: PowerManager? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
 
     private fun assistantControllerOrNull(): LinoAssistantController? =
@@ -86,6 +94,7 @@ class LinoVoiceService : Service() {
         super.onCreate()
         createChannel()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         registerMicMonitor()
     }
 
@@ -136,6 +145,20 @@ class LinoVoiceService : Service() {
             }
         }
         return if (isBackgroundContinuous) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun emitThrottledRms(controller: LinoAssistantController?, rms: Float) {
+        if (controller == null) return
+        if (rms > 0f && powerManager?.isInteractive == false) {
+            // Avoid StateFlow / UI updates when the screen is off
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (rms == 0f || (now - lastRmsEmitMs >= RMS_UI_THROTTLE_MS && abs(rms - lastRmsValue) >= 0.03f)) {
+            lastRmsEmitMs = now
+            lastRmsValue = rms
+            controller.onAudioRmsUpdated(rms)
+        }
     }
 
     private fun promoteToForeground(paused: Boolean) {
@@ -241,14 +264,15 @@ class LinoVoiceService : Service() {
 
                     while (isActive && isBackgroundContinuous && !isPaused && !isCapturingSpeech) {
                         if (controller?.uiState?.value?.state == LinoState.SPEAKING) {
-                            controller.onAudioRmsUpdated(0f)
+                            emitThrottledRms(controller, 0f)
                             delay(200)
                             continue
                         }
+                        // Blocking read (~64ms at 16kHz for 1024 samples) avoids wasted timer wakeups
                         val read = recorder.read(buffer, 0, buffer.size)
                         if (read > 0) {
                             val rms = LinoWakeWordDetector.computeAcousticRmsNormalized(buffer, read)
-                            controller?.onAudioRmsUpdated(rms)
+                            emitThrottledRms(controller, rms)
                             if (rms >= 0.22f) {
                                 // Yield mic cleanly before launching SpeechRecognizer
                                 break
@@ -257,7 +281,6 @@ class LinoVoiceService : Service() {
                             delay(800)
                             break
                         }
-                        delay(45)
                     }
                 } catch (_: SecurityException) {
                     assistantControllerOrNull()?.onServiceStateChanged(LinoState.ERROR, "Microphone permission revoked.")
@@ -310,7 +333,7 @@ class LinoVoiceService : Service() {
 
             override fun onRmsChanged(rmsdB: Float) {
                 val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                assistantControllerOrNull()?.onAudioRmsUpdated(normalized)
+                emitThrottledRms(assistantControllerOrNull(), normalized)
             }
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -318,7 +341,7 @@ class LinoVoiceService : Service() {
 
             override fun onError(error: Int) {
                 isCapturingSpeech = false
-                assistantControllerOrNull()?.onAudioRmsUpdated(0f)
+                emitThrottledRms(assistantControllerOrNull(), 0f)
                 val transient = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                     error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
@@ -339,7 +362,7 @@ class LinoVoiceService : Service() {
 
             override fun onResults(results: Bundle?) {
                 isCapturingSpeech = false
-                assistantControllerOrNull()?.onAudioRmsUpdated(0f)
+                emitThrottledRms(assistantControllerOrNull(), 0f)
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 val top = matches.firstOrNull().orEmpty()
                 val requireWake = !singleShotCommandMode
@@ -418,6 +441,7 @@ class LinoVoiceService : Service() {
                 runCatching { audioManager?.unregisterAudioRecordingCallback(cb) }
             }
         }
+        mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
         super.onDestroy()
     }

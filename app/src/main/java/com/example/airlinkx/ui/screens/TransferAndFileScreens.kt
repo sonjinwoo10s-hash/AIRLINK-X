@@ -39,9 +39,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +70,9 @@ import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Navy950
 import com.example.ui.theme.Rose400
 import com.example.ui.theme.Sky400
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -81,7 +87,9 @@ fun FileManagerScreen(
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var receivedRefreshTick by remember { mutableIntStateOf(0) }
+    var receivedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
 
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -92,39 +100,48 @@ fun FileManagerScreen(
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
-        treeUri?.let {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    it,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+        treeUri?.let { uri ->
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    uri,
+                    DocumentsContract.getTreeDocumentId(uri)
                 )
-            }
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-                it,
-                DocumentsContract.getTreeDocumentId(it)
-            )
-            val childUris = mutableListOf<Uri>()
-            context.contentResolver.query(
-                childrenUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val docId = cursor.getString(0)
-                    val mime = cursor.getString(1)
-                    if (mime != DocumentsContract.Document.MIME_TYPE_DIR) {
-                        childUris.add(DocumentsContract.buildDocumentUriUsingTree(it, docId))
+                val childUris = mutableListOf<Uri>()
+                context.contentResolver.query(
+                    childrenUri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val docId = cursor.getString(0)
+                        val mime = cursor.getString(1)
+                        if (mime != DocumentsContract.Document.MIME_TYPE_DIR) {
+                            childUris.add(DocumentsContract.buildDocumentUriUsingTree(uri, docId))
+                        }
                     }
                 }
+                if (childUris.isNotEmpty()) {
+                    withContext(Dispatchers.Main) { onAddPickedUris(childUris) }
+                }
             }
-            if (childUris.isNotEmpty()) onAddPickedUris(childUris)
         }
     }
 
-    val receivedFiles = remember(receivedRefreshTick) {
-        ChunkedFileProtocol.receivedDir(context).listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+    LaunchedEffect(receivedRefreshTick) {
+        receivedFiles = withContext(Dispatchers.IO) {
+            ChunkedFileProtocol.receivedDir(context)
+                .listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+        }
     }
 
     Column(
@@ -247,7 +264,12 @@ fun FileManagerScreen(
                             }) {
                                 Icon(Icons.Default.Share, contentDescription = s.share, tint = Sky400)
                             }
-                            IconButton(onClick = { rf.delete(); receivedRefreshTick++ }) {
+                            IconButton(onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    rf.delete()
+                                    withContext(Dispatchers.Main) { receivedRefreshTick++ }
+                                }
+                            }) {
                                 Icon(Icons.Default.Delete, contentDescription = s.delete, tint = Rose400)
                             }
                         }

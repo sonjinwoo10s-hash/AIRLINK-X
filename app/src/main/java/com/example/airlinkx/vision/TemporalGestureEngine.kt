@@ -114,12 +114,7 @@ class TemporalGestureEngine(
         mirrorXForFrontCamera: Boolean = true
     ): Pair<HandTrackingFrame, List<ConfirmedGestureEvent>> {
         lastHandSeenMs = timestampMs
-        val mirrored = if (mirrorXForFrontCamera) {
-            rawLandmarks.map { it.copy(x = (1f - it.x).coerceIn(0f, 1f)) }
-        } else {
-            rawLandmarks
-        }
-        val landmarks = smoother.smooth(mirrored)
+        val landmarks = smoother.smooth(rawLandmarks, mirrorX = mirrorXForFrontCamera)
         val poseResult = GestureClassifier.classifyStaticPose(landmarks, handConfidence)
         val metrics = poseResult.metrics
 

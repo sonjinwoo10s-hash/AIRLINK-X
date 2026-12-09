@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.LruCache
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -23,13 +24,55 @@ data class AnnotationStroke(
 
 object ScreenshotEditor {
 
+    private val previewCache: LruCache<String, Bitmap> by lazy {
+        val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
+            .toInt()
+            .coerceIn(4 * 1024, 16 * 1024)
+        object : LruCache<String, Bitmap>(maxKb) {
+            override fun sizeOf(key: String, value: Bitmap): Int =
+                (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    fun decodeSampledPreview(file: File, maxDimensionPx: Int = 1080): Bitmap? {
+        if (!file.exists()) return null
+        val cacheKey = "${file.absolutePath}:${file.lastModified()}:$maxDimensionPx"
+        previewCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        while ((bounds.outWidth / sampleSize) > maxDimensionPx ||
+            (bounds.outHeight / sampleSize) > maxDimensionPx
+        ) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        if (bmp != null) {
+            previewCache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
+
+    fun invalidatePreviewCache() {
+        previewCache.evictAll()
+    }
+
     fun rotate90(file: File): Result<File> = runCatching {
         val src = BitmapFactory.decodeFile(file.absolutePath) ?: error("Unable to decode image")
         val matrix = Matrix().apply { postRotate(90f) }
         val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
         src.recycle()
-        file.outputStream().buffered().use { rotated.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().buffered(32768).use { rotated.compress(Bitmap.CompressFormat.PNG, 100, it) }
         rotated.recycle()
+        invalidatePreviewCache()
         file
     }
 
@@ -41,37 +84,44 @@ object ScreenshotEditor {
         val h = (src.height * (bottomFrac - topFrac).coerceIn(0.15f, 1f)).toInt().coerceAtMost(src.height - y)
         val cropped = Bitmap.createBitmap(src, x, y, w.coerceAtLeast(1), h.coerceAtLeast(1))
         src.recycle()
-        file.outputStream().buffered().use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().buffered(32768).use { cropped.compress(Bitmap.CompressFormat.PNG, 100, it) }
         cropped.recycle()
+        invalidatePreviewCache()
         file
     }
 
     fun applyAnnotations(file: File, strokes: List<AnnotationStroke>): Result<File> = runCatching {
         if (strokes.isEmpty()) return@runCatching file
-        val src = BitmapFactory.decodeFile(file.absolutePath) ?: error("Unable to decode image")
-        val mutable = src.copy(Bitmap.Config.ARGB_8888, true)
-        src.recycle()
+        val opts = BitmapFactory.Options().apply { inMutable = true }
+        val src = BitmapFactory.decodeFile(file.absolutePath, opts) ?: error("Unable to decode image")
+        val mutable = if (src.isMutable) {
+            src
+        } else {
+            src.copy(Bitmap.Config.ARGB_8888, true).also { src.recycle() }
+        }
         val canvas = Canvas(mutable)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        strokes.forEach { stroke ->
-            if (stroke.normalizedPoints.size >= 2) {
+        val path = Path()
+        for (stroke in strokes) {
+            val pts = stroke.normalizedPoints
+            if (pts.size >= 2) {
                 paint.color = stroke.colorArgb
                 paint.strokeWidth = stroke.strokeWidth
-                val path = Path()
-                val first = stroke.normalizedPoints.first()
-                path.moveTo(first.first * mutable.width, first.second * mutable.height)
-                stroke.normalizedPoints.drop(1).forEach { pt ->
-                    path.lineTo(pt.first * mutable.width, pt.second * mutable.height)
+                path.reset()
+                path.moveTo(pts[0].first * mutable.width, pts[0].second * mutable.height)
+                for (i in 1 until pts.size) {
+                    path.lineTo(pts[i].first * mutable.width, pts[i].second * mutable.height)
                 }
                 canvas.drawPath(path, paint)
             }
         }
-        file.outputStream().buffered().use { mutable.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().buffered(32768).use { mutable.compress(Bitmap.CompressFormat.PNG, 100, it) }
         mutable.recycle()
+        invalidatePreviewCache()
         file
     }
 
@@ -87,7 +137,7 @@ object ScreenshotEditor {
         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: error("MediaStore insert returned null")
         context.contentResolver.openOutputStream(uri)?.use { out ->
-            file.inputStream().use { input -> input.copyTo(out) }
+            file.inputStream().buffered(32768).use { input -> input.copyTo(out) }
         } ?: error("Failed to open MediaStore output stream")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

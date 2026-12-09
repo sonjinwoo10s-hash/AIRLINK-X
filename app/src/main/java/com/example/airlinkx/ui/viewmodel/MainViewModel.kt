@@ -53,8 +53,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 sealed class ScreenCaptureIntentRequest {
     data object ForScreenshot : ScreenCaptureIntentRequest()
@@ -141,7 +143,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val workspaceCommands: SharedFlow<WorkspaceCommand> = dispatcher.commands
 
-    private val _capabilities = MutableStateFlow(container.capabilityInspector.inspect())
+    // Lightweight initial shell; full hardware inspection runs off the Main thread in init{}
+    private val _capabilities = MutableStateFlow(
+        DeviceCapabilitiesReport(
+            deviceManufacturer = Build.MANUFACTURER,
+            deviceModel = Build.MODEL,
+            androidVersion = Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString(),
+            apiLevel = Build.VERSION.SDK_INT,
+            harmonyOsInfo = null,
+            frontCameraAvailable = false,
+            cameraResolutions = emptyList(),
+            cameraFpsRanges = emptyList(),
+            networkInterfaces = emptyList(),
+            wifiDirectSupported = false,
+            wifiAwareSupported = false,
+            bluetoothSupported = false,
+            bleSupported = false,
+            videoCodecs = emptyList(),
+            availableStorageBytes = 0L,
+            totalStorageBytes = 0L,
+            screenWidthPx = 0,
+            screenHeightPx = 0,
+            densityDpi = 0,
+            items = emptyList()
+        )
+    )
     val capabilities: StateFlow<DeviceCapabilitiesReport> = _capabilities.asStateFlow()
 
     val honestyMatrix: List<FeatureStatusEntry> = container.capabilityInspector.buildHonestyMatrix()
@@ -161,10 +187,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _mediaDeckStatus = MutableStateFlow("Idle — Ready for Air Press / Swipe")
     val mediaDeckStatus: StateFlow<String> = _mediaDeckStatus.asStateFlow()
 
-    private val _accessibilityEnabled = MutableStateFlow(container.capabilityInspector.isAccessibilityServiceEnabled())
+    private val _accessibilityEnabled = MutableStateFlow(false)
     val accessibilityEnabled: StateFlow<Boolean> = _accessibilityEnabled.asStateFlow()
 
-    private val stagedLookup = mutableMapOf<String, StagedLocalFile>()
+    private val stagedLookup = ConcurrentHashMap<String, StagedLocalFile>()
 
     init {
         container.linoAssistantController.workspaceBridge = object : LinoAssistantController.AppWorkspaceBridge {
@@ -216,7 +242,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         succeeded = false,
                         osConfirmed = false,
                         userMessageEn = "No paired ${targetKeyword.ifBlank { "target" }} device found. Open Air Connect to pair via QR.",
-                        userMessageAr = "لم يتم العثور على جهاز مقترن. افتح الاتصال لإقران الجهاز أولاً."
+                        userMessageAr = "لم يتم العور على جهاز مقترن. افتح الاتصال لإقران الجهاز أولاً."
                     )
                 }
                 sendAllStagedFiles()
@@ -253,10 +279,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return _linoNavigationRequests.tryEmit(routeKey)
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             profileRepo.ensureSeeded()
-        }
-        viewModelScope.launch {
+            _capabilities.value = container.capabilityInspector.inspect()
+            _accessibilityEnabled.value = container.capabilityInspector.isAccessibilityServiceEnabled()
             visionEngine.modelManager.refreshStatus()
             container.lanTransport.startServerAndAdvertise()
         }
@@ -282,16 +308,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             visionEngine.confirmedEvents.collect { event ->
                 val rules = activeRules.value
-                val activeProfileName = profiles.value.firstOrNull { it.id == preferences.value.activeProfileId }?.name ?: "Active"
-                val invocations = conflictResolver.resolve(event, rules)
+                val pref = preferences.value
+                val activeProfileName = profiles.value.firstOrNull { it.id == pref.activeProfileId }?.name ?: "Active"
+                val invocations = withContext(Dispatchers.Default) {
+                    conflictResolver.resolve(event, rules)
+                }
                 for (inv in invocations) {
-                    dispatcher.dispatch(
-                        invocation = inv,
-                        profileName = activeProfileName,
-                        pointerX = event.pointerX,
-                        pointerY = event.pointerY,
-                        scrollMultiplier = preferences.value.scrollSensitivity
-                    )
+                    withContext(Dispatchers.IO) {
+                        dispatcher.dispatch(
+                            invocation = inv,
+                            profileName = activeProfileName,
+                            pointerX = event.pointerX,
+                            pointerY = event.pointerY,
+                            scrollMultiplier = pref.scrollSensitivity
+                        )
+                    }
                 }
             }
         }
@@ -322,28 +353,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             AirScreenCaptureService.lastCaptureEvent.collect { evt ->
                 when (evt) {
                     is AirScreenCaptureService.CaptureEvent.ScreenshotCaptured -> {
-                        container.screenshotDao.insert(
-                            ScreenshotRecordEntity(
-                                fileName = evt.file.name,
-                                filePath = evt.file.absolutePath,
-                                widthPx = evt.width,
-                                heightPx = evt.height,
-                                isVideoRecording = false
+                        withContext(Dispatchers.IO) {
+                            container.screenshotDao.insert(
+                                ScreenshotRecordEntity(
+                                    fileName = evt.file.name,
+                                    filePath = evt.file.absolutePath,
+                                    widthPx = evt.width,
+                                    heightPx = evt.height,
+                                    isVideoRecording = false
+                                )
                             )
-                        )
+                        }
                         showBanner("Screenshot captured: ${evt.file.name}")
                         AirScreenCaptureService.clearEvent()
                     }
                     is AirScreenCaptureService.CaptureEvent.RecordingSaved -> {
-                        container.screenshotDao.insert(
-                            ScreenshotRecordEntity(
-                                fileName = evt.file.name,
-                                filePath = evt.file.absolutePath,
-                                widthPx = 0,
-                                heightPx = 0,
-                                isVideoRecording = true
+                        withContext(Dispatchers.IO) {
+                            container.screenshotDao.insert(
+                                ScreenshotRecordEntity(
+                                    fileName = evt.file.name,
+                                    filePath = evt.file.absolutePath,
+                                    widthPx = 0,
+                                    heightPx = 0,
+                                    isVideoRecording = true
+                                )
                             )
-                        )
+                        }
                         showBanner("Screen recording saved: ${evt.file.name}")
                         AirScreenCaptureService.clearEvent()
                     }
@@ -360,10 +395,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getVisionEngine() = visionEngine
 
     fun refreshCapabilities() {
-        _capabilities.value = container.capabilityInspector.inspect()
-        _accessibilityEnabled.value = container.capabilityInspector.isAccessibilityServiceEnabled()
-        container.linoAssistantController.refreshEnvironmentFlags()
-        visionEngine.modelManager.refreshStatus()
+        viewModelScope.launch(Dispatchers.IO) {
+            _capabilities.value = container.capabilityInspector.inspect()
+            _accessibilityEnabled.value = container.capabilityInspector.isAccessibilityServiceEnabled()
+            container.linoAssistantController.refreshEnvironmentFlags()
+            visionEngine.modelManager.refreshStatus()
+        }
     }
 
     fun showBanner(msg: String) {
@@ -417,7 +454,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runQuickCamera() = container.linoAssistantController.processUtterance("Open camera", source = "QUICK_CONTROL")
     fun runQuickLockDevice() = container.linoAssistantController.processUtterance("Lock screen", source = "QUICK_CONTROL")
 
-    fun downloadHandModel() = viewModelScope.launch {
+    fun downloadHandModel() = viewModelScope.launch(Dispatchers.IO) {
         val result = visionEngine.modelManager.downloadOfficialModel()
         if (result.isSuccess) {
             visionEngine.initializeLandmarkerIfReady()
@@ -427,12 +464,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveRule(rule: GestureRuleConfig) = viewModelScope.launch {
+    fun saveRule(rule: GestureRuleConfig) = viewModelScope.launch(Dispatchers.IO) {
         profileRepo.saveRule(rule)
         showBanner("Saved rule for ${rule.gesture.name}")
     }
 
-    fun duplicateProfile(id: Long, name: String) = viewModelScope.launch {
+    fun duplicateProfile(id: Long, name: String) = viewModelScope.launch(Dispatchers.IO) {
         val newId = profileRepo.duplicateProfile(id, name)
         if (newId > 0) {
             prefsRepo.setActiveProfileId(newId)
@@ -440,18 +477,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetProfile(id: Long) = viewModelScope.launch {
+    fun resetProfile(id: Long) = viewModelScope.launch(Dispatchers.IO) {
         profileRepo.resetBuiltInProfile(id)
         showBanner("Profile reset to defaults")
     }
 
-    fun deleteProfile(id: Long) = viewModelScope.launch {
+    fun deleteProfile(id: Long) = viewModelScope.launch(Dispatchers.IO) {
         profileRepo.deleteCustomProfile(id)
     }
 
-    suspend fun exportActiveProfileJson(): String? = profileRepo.exportProfileJson(preferences.value.activeProfileId)
+    suspend fun exportActiveProfileJson(): String? = withContext(Dispatchers.IO) {
+        profileRepo.exportProfileJson(preferences.value.activeProfileId)
+    }
 
-    fun importProfileJson(raw: String) = viewModelScope.launch {
+    fun importProfileJson(raw: String) = viewModelScope.launch(Dispatchers.IO) {
         profileRepo.importProfileJson(raw)
             .onSuccess { newId ->
                 prefsRepo.setActiveProfileId(newId)
@@ -515,13 +554,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteScreenshot(record: ScreenshotRecordEntity) = viewModelScope.launch(Dispatchers.IO) {
         runCatching { File(record.filePath).delete() }
+        ScreenshotEditor.invalidatePreviewCache()
         container.screenshotDao.deleteById(record.id)
+    }
+
+    private fun trimStagedLookupIfNeeded() {
+        if (stagedLookup.size > 100) {
+            val activeIds = _stagedFiles.value.map { it.id }.toSet()
+            stagedLookup.keys.filter { it !in activeIds }.take(stagedLookup.size - 64).forEach {
+                stagedLookup.remove(it)
+            }
+        }
     }
 
     fun addPickedUris(uris: List<Uri>) = viewModelScope.launch(Dispatchers.IO) {
         val ctx = getApplication<Application>()
         val added = uris.map { ChunkedFileProtocol.inspectUri(ctx, it) }
         added.forEach { stagedLookup[it.id] = it }
+        trimStagedLookupIfNeeded()
         _stagedFiles.value = (_stagedFiles.value + added).distinctBy { it.uri?.toString() ?: it.file?.absolutePath }
         if (container.browserReceiverServer.state.value.isRunning) {
             added.forEach { container.browserReceiverServer.publishStagedFile(it) }
@@ -530,18 +580,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stageLocalFile(file: File, mimeType: String = "application/octet-stream") {
-        val staged = StagedLocalFile(
-            id = "file_${file.name}_${System.currentTimeMillis()}",
-            uri = null,
-            file = file,
-            fileName = file.name,
-            mimeType = mimeType,
-            sizeBytes = file.length()
-        )
-        stagedLookup[staged.id] = staged
-        _stagedFiles.value = _stagedFiles.value + staged
-        if (container.browserReceiverServer.state.value.isRunning) {
-            viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val staged = StagedLocalFile(
+                id = "file_${file.name}_${System.currentTimeMillis()}",
+                uri = null,
+                file = file,
+                fileName = file.name,
+                mimeType = mimeType,
+                sizeBytes = file.length()
+            )
+            stagedLookup[staged.id] = staged
+            trimStagedLookupIfNeeded()
+            _stagedFiles.value = (_stagedFiles.value + staged).distinctBy { it.uri?.toString() ?: it.file?.absolutePath }
+            if (container.browserReceiverServer.state.value.isRunning) {
                 container.browserReceiverServer.publishStagedFile(staged)
             }
         }
@@ -549,11 +600,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeStagedFile(id: String) {
         _stagedFiles.value = _stagedFiles.value.filterNot { it.id == id }
+        stagedLookup.remove(id)
+        container.browserReceiverServer.unpublishStagedFile(id)
     }
 
     fun selectPeer(peer: DiscoveredPeer) {
         _selectedPeer.value = peer
-        viewModelScope.launch { pairedRepo.saveDevice(peer) }
+        viewModelScope.launch(Dispatchers.IO) { pairedRepo.saveDevice(peer) }
     }
 
     fun connectManualPeer(hostIp: String, port: Int, pinOrToken: String, name: String = "LAN Device") {
@@ -566,7 +619,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isConnected = true
         )
         _selectedPeer.value = peer
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             pairedRepo.saveDevice(peer)
             showBanner("Paired target: ${peer.displayName} (${peer.hostAddress}:$port)")
         }
@@ -640,12 +693,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             AirTransferForegroundService.startOrUpdate(getApplication(), "Sending ${files.size} file(s) to ${peer.displayName}")
-            files.forEach { staged ->
-                val transferId = UUID.randomUUID().toString()
-                stagedLookup[transferId] = staged
-                container.lanTransport.sendFile(transferId, staged, peer, token)
+            try {
+                files.forEach { staged ->
+                    val transferId = UUID.randomUUID().toString()
+                    stagedLookup[transferId] = staged
+                    trimStagedLookupIfNeeded()
+                    container.lanTransport.sendFile(transferId, staged, peer, token)
+                }
+            } finally {
+                AirTransferForegroundService.stop(getApplication())
             }
-            AirTransferForegroundService.stop(getApplication())
         }
     }
 
@@ -672,11 +729,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resolveIncomingConsent(approved: Boolean) = container.lanTransport.resolveConsent(approved)
 
-    fun setDeviceTrusted(id: String, trusted: Boolean) = viewModelScope.launch {
+    fun setDeviceTrusted(id: String, trusted: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         pairedRepo.setTrusted(id, trusted)
     }
 
-    fun removePairedDevice(id: String) = viewModelScope.launch {
+    fun removePairedDevice(id: String) = viewModelScope.launch(Dispatchers.IO) {
         pairedRepo.removeDevice(id)
     }
 
@@ -692,18 +749,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logCustomTestAction(gesture: GestureType, action: AirActionType, detail: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val activeProfileName = profiles.value.firstOrNull { it.id == preferences.value.activeProfileId }?.name ?: "Profile"
             dispatcher.logManualEvent(gesture, action, activeProfileName, detail, true)
         }
     }
 
     override fun onCleared() {
-        visionEngine.release()
-        container.lanTransport.shutdown()
+        visionEngine.stopCamera()
+        container.lanTransport.stopDiscovery()
         container.browserReceiverServer.stop()
         container.wifiDirectManager.release()
-        container.linoAssistantController.shutdown()
         super.onCleared()
     }
 }

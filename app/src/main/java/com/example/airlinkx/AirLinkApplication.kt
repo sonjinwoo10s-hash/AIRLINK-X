@@ -1,6 +1,7 @@
 package com.example.airlinkx
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import com.example.airlinkx.action.ActionConflictResolver
 import com.example.airlinkx.action.AirActionDispatcher
 import com.example.airlinkx.connect.BluetoothTransferManager
@@ -14,6 +15,7 @@ import com.example.airlinkx.data.db.GestureProfileRepository
 import com.example.airlinkx.data.db.PairedDeviceRepository
 import com.example.airlinkx.data.db.TransferRepository
 import com.example.airlinkx.pointer.AirPointerController
+import com.example.airlinkx.screen.ScreenshotEditor
 import com.example.airlinkx.vision.AirVisionEngine
 import com.example.airlinkx.vision.HandLandmarkerModelManager
 import kotlinx.coroutines.CoroutineScope
@@ -75,5 +77,23 @@ class AirLinkApplication : Application() {
         appScope.launch {
             container.profileRepository.ensureSeeded()
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!::container.isInitialized) return
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            ScreenshotEditor.invalidatePreviewCache()
+            container.visionEngine.trimMemory()
+            container.lanTransport.stopDiscovery()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (!::container.isInitialized) return
+        ScreenshotEditor.invalidatePreviewCache()
+        container.visionEngine.trimMemory()
+        container.lanTransport.stopDiscovery()
     }
 }

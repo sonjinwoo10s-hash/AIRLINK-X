@@ -95,19 +95,34 @@ object GestureMath {
 class LandmarkSmoother(private val alpha: Float = 0.42f) {
     private var previous: List<HandLandmarkPoint>? = null
 
-    fun smooth(current: List<HandLandmarkPoint>): List<HandLandmarkPoint> {
+    fun smooth(current: List<HandLandmarkPoint>, mirrorX: Boolean = false): List<HandLandmarkPoint> {
         val prev = previous
         if (prev == null || prev.size != current.size) {
-            previous = current
-            return current
+            val initial = if (!mirrorX) {
+                current
+            } else {
+                ArrayList<HandLandmarkPoint>(current.size).apply {
+                    for (i in current.indices) {
+                        val pt = current[i]
+                        add(pt.copy(x = (1f - pt.x).coerceIn(0f, 1f)))
+                    }
+                }
+            }
+            previous = initial
+            return initial
         }
-        val smoothed = current.mapIndexed { idx, pt ->
-            val p = prev[idx]
-            HandLandmarkPoint(
-                index = pt.index,
-                x = p.x + alpha * (pt.x - p.x),
-                y = p.y + alpha * (pt.y - p.y),
-                z = p.z + alpha * (pt.z - p.z)
+        val smoothed = ArrayList<HandLandmarkPoint>(current.size)
+        for (i in current.indices) {
+            val pt = current[i]
+            val targetX = if (mirrorX) (1f - pt.x).coerceIn(0f, 1f) else pt.x
+            val p = prev[i]
+            smoothed.add(
+                HandLandmarkPoint(
+                    index = pt.index,
+                    x = p.x + alpha * (targetX - p.x),
+                    y = p.y + alpha * (pt.y - p.y),
+                    z = p.z + alpha * (pt.z - p.z)
+                )
             )
         }
         previous = smoothed

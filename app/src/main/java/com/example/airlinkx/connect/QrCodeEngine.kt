@@ -1,7 +1,6 @@
 package com.example.airlinkx.connect
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import androidx.camera.core.ImageProxy
 import com.example.airlinkx.core.domain.PairingSession
 import com.google.zxing.BarcodeFormat
@@ -29,6 +28,14 @@ data class AirLinkQrPayload(
 object QrCodeEngine {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private const val QR_DARK_COLOR: Int = 0xFF060D1B.toInt()
+    private const val QR_LIGHT_COLOR: Int = 0xFFFFFFFF.toInt()
+
+    private val qrReaderLocal = object : ThreadLocal<QRCodeReader>() {
+        override fun initialValue(): QRCodeReader = QRCodeReader()
+    }
+
+    private val yuvBufferLocal = ThreadLocal<ByteArray>()
 
     fun encodePayload(session: PairingSession, mode: String = "LAN"): String {
         val payload = AirLinkQrPayload(
@@ -54,12 +61,16 @@ object QrCodeEngine {
     fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap {
         val writer = QRCodeWriter()
         val matrix = writer.encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        for (x in 0 until sizePx) {
-            for (y in 0 until sizePx) {
-                bitmap.setPixel(x, y, if (matrix[x, y]) Color.parseColor("#060D1B") else Color.WHITE)
+        val pixels = IntArray(sizePx * sizePx)
+        for (y in 0 until sizePx) {
+            val rowOffset = y * sizePx
+            for (x in 0 until sizePx) {
+                pixels[rowOffset + x] = if (matrix[x, y]) QR_DARK_COLOR else QR_LIGHT_COLOR
             }
         }
+        // RGB_565 uses 50% less RAM than ARGB_8888 for opaque QR codes and avoids per-pixel JNI calls
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
+        bitmap.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
         return bitmap
     }
 
@@ -67,8 +78,13 @@ object QrCodeEngine {
         return runCatching {
             val plane = image.planes.firstOrNull() ?: return null
             val buffer = plane.buffer
-            val data = ByteArray(buffer.remaining())
-            buffer.get(data)
+            val needed = buffer.remaining()
+            var data = yuvBufferLocal.get()
+            if (data == null || data.size < needed) {
+                data = ByteArray(needed)
+                yuvBufferLocal.set(data)
+            }
+            buffer.get(data, 0, needed)
             val source = PlanarYUVLuminanceSource(
                 data,
                 plane.rowStride,
@@ -80,7 +96,12 @@ object QrCodeEngine {
                 false
             )
             val bitmap = BinaryBitmap(HybridBinarizer(source))
-            QRCodeReader().decode(bitmap).text
+            val reader = qrReaderLocal.get()!!
+            try {
+                reader.decode(bitmap).text
+            } finally {
+                reader.reset()
+            }
         }.getOrNull()
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -78,7 +80,9 @@ import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Navy950
 import com.example.ui.theme.Rose400
 import com.example.ui.theme.Sky400
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HistoryScreen(
@@ -90,19 +94,35 @@ fun HistoryScreen(
     var tab by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
 
+    val filteredTransfers = remember(transfers, search) {
+        if (search.isBlank()) transfers else transfers.filter {
+            it.fileName.contains(search, true) || it.peerName.contains(search, true)
+        }
+    }
+    val filteredLogs = remember(actionLogs, search) {
+        if (search.isBlank()) actionLogs else actionLogs.filter {
+            it.gesture.contains(search, true) || it.action.contains(search, true)
+        }
+    }
+    val filteredVoice = remember(voiceCommands, search) {
+        if (search.isBlank()) voiceCommands else voiceCommands.filter {
+            it.transcript.contains(search, true) || it.intent.contains(search, true)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(modifier = Modifier.widthIn(max = 940.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier = Modifier.widthIn(max = 940.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SectionHeader(title = s.historyTitle, icon = Icons.Default.History)
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
                 label = { Text("Filter history...") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             TabRow(selectedTabIndex = tab) {
@@ -116,65 +136,61 @@ fun HistoryScreen(
                 )
             }
 
-            when (tab) {
-                0 -> {
-                    val filtered = transfers.filter {
-                        search.isBlank() || it.fileName.contains(search, true) || it.peerName.contains(search, true)
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when (tab) {
+                    0 -> {
+                        if (filteredTransfers.isEmpty()) {
+                            item { GlassCard { Text(s.noItemsYet) } }
+                        } else {
+                            items(filteredTransfers, key = { it.id }) { t ->
+                                GlassCard {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(t.fileName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                        StatusPill(
+                                            label = s.transferStatusLabel(t.status),
+                                            active = t.status == TransferStatus.COMPLETED,
+                                            activeColor = Emerald400
+                                        )
+                                    }
+                                    Text("${t.peerName} • ${formatBytes(t.sizeBytes)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
-                    if (filtered.isEmpty()) {
-                        GlassCard { Text(s.noItemsYet) }
-                    } else {
-                        filtered.forEach { t ->
-                            GlassCard {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(t.fileName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    StatusPill(
-                                        label = s.transferStatusLabel(t.status),
-                                        active = t.status == TransferStatus.COMPLETED,
-                                        activeColor = Emerald400
+                    1 -> {
+                        if (filteredLogs.isEmpty()) {
+                            item { GlassCard { Text(s.noItemsYet) } }
+                        } else {
+                            items(filteredLogs, key = { it.id }) { log ->
+                                GlassCard {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${log.gesture} → ${log.action}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                        StatusPill(label = if (log.succeeded) "OK" else "Failed", active = log.succeeded)
+                                    }
+                                    Text("${log.profileName} • ${log.detail}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (filteredVoice.isEmpty()) {
+                            item { GlassCard { Text(s.noItemsYet) } }
+                        } else {
+                            items(filteredVoice, key = { it.id }) { cmd ->
+                                GlassCard {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("\"${cmd.transcript}\" → ${cmd.intent}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                        StatusPill(label = if (cmd.succeeded) "OK" else "Info", active = cmd.succeeded)
+                                    }
+                                    Text(
+                                        "${cmd.source} • ${cmd.languageCode.uppercase()} (${(cmd.confidence * 100).toInt()}%) • ${cmd.resultMessage}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Text("${t.peerName} • ${formatBytes(t.sizeBytes)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-                1 -> {
-                    val filtered = actionLogs.filter {
-                        search.isBlank() || it.gesture.contains(search, true) || it.action.contains(search, true)
-                    }
-                    if (filtered.isEmpty()) {
-                        GlassCard { Text(s.noItemsYet) }
-                    } else {
-                        filtered.forEach { log ->
-                            GlassCard {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${log.gesture} → ${log.action}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    StatusPill(label = if (log.succeeded) "OK" else "Failed", active = log.succeeded)
-                                }
-                                Text("${log.profileName} • ${log.detail}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-                else -> {
-                    val filtered = voiceCommands.filter {
-                        search.isBlank() || it.transcript.contains(search, true) || it.intent.contains(search, true)
-                    }
-                    if (filtered.isEmpty()) {
-                        GlassCard { Text(s.noItemsYet) }
-                    } else {
-                        filtered.forEach { cmd ->
-                            GlassCard {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("\"${cmd.transcript}\" → ${cmd.intent}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    StatusPill(label = if (cmd.succeeded) "OK" else "Info", active = cmd.succeeded)
-                                }
-                                Text(
-                                    "${cmd.source} • ${cmd.languageCode.uppercase()} (${(cmd.confidence * 100).toInt()}%) • ${cmd.resultMessage}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
                     }
@@ -205,7 +221,9 @@ fun ProfilesScreen(
         if (uri != null) {
             scope.launch {
                 val json = onExportJson() ?: return@launch
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                }
             }
         }
     }
@@ -214,8 +232,12 @@ fun ProfilesScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-            if (raw.isNotBlank()) onImportJson(raw)
+            scope.launch {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                }
+                if (raw.isNotBlank()) onImportJson(raw)
+            }
         }
     }
 

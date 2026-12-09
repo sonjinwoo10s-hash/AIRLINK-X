@@ -80,6 +80,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.airlinkx.action.WorkspaceCommand
 import com.example.airlinkx.core.domain.AppLanguage
+import com.example.airlinkx.core.domain.GestureType
+import com.example.airlinkx.core.domain.UserPreferencesState
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.core.i18n.stringsFor
 import com.example.airlinkx.ui.components.GlassCard
@@ -138,34 +140,10 @@ fun AirLinkXRoot(
     viewModel: MainViewModel,
     widthSizeClass: WindowWidthSizeClass
 ) {
+    // Only lightweight global chrome state is collected at the root so high-frequency
+    // 30fps hand tracking, pointer updates, and LINO waveform ticks never recompose Scaffold/NavHost.
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
-    val rules by viewModel.activeRules.collectAsStateWithLifecycle()
-    val transfers by viewModel.transfers.collectAsStateWithLifecycle()
-    val pairedDevices by viewModel.pairedDevices.collectAsStateWithLifecycle()
-    val actionLogs by viewModel.actionLogs.collectAsStateWithLifecycle()
-    val screenshots by viewModel.screenshots.collectAsStateWithLifecycle()
-    val diagnostics by viewModel.visionDiagnostics.collectAsStateWithLifecycle()
-    val latestFrame by viewModel.latestHandFrame.collectAsStateWithLifecycle()
-    val modelState by viewModel.modelState.collectAsStateWithLifecycle()
-    val pointerState by viewModel.pointerState.collectAsStateWithLifecycle()
-    val lanPeers by viewModel.discoveredLanPeers.collectAsStateWithLifecycle()
-    val wifiDirectPeers by viewModel.wifiDirectPeers.collectAsStateWithLifecycle()
-    val wifiDirectStatus by viewModel.wifiDirectStatus.collectAsStateWithLifecycle()
-    val bluetoothPeers by viewModel.bluetoothDevices.collectAsStateWithLifecycle()
-    val bluetoothStatus by viewModel.bluetoothStatus.collectAsStateWithLifecycle()
-    val activeSession by viewModel.activePairingSession.collectAsStateWithLifecycle()
-    val pendingConsent by viewModel.pendingIncomingConsent.collectAsStateWithLifecycle()
-    val browserState by viewModel.browserServerState.collectAsStateWithLifecycle()
-    val isRecording by viewModel.isScreenRecording.collectAsStateWithLifecycle()
-    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
-    val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
-    val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
     val toastBanner by viewModel.toastBanner.collectAsStateWithLifecycle()
-    val mediaDeckStatus by viewModel.mediaDeckStatus.collectAsStateWithLifecycle()
-    val accessibilityEnabled by viewModel.accessibilityEnabled.collectAsStateWithLifecycle()
-    val linoState by viewModel.linoState.collectAsStateWithLifecycle()
-    val voiceCommands by viewModel.voiceCommands.collectAsStateWithLifecycle()
 
     val isArabic = prefs.language == AppLanguage.ARABIC
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
@@ -250,15 +228,17 @@ fun AirLinkXRoot(
                 }
             }
 
-            val topLevelItems = listOf(
-                Triple(AirRoute.Dashboard, strings.navDashboard, Icons.Default.Dashboard),
-                Triple(AirRoute.Studio, strings.navStudio, Icons.Default.CameraAlt),
-                Triple(AirRoute.AirControl, strings.navControl, Icons.Default.Gesture),
-                Triple(AirRoute.ScreenWorkspace, strings.navScreen, Icons.Default.Screenshot),
-                Triple(AirRoute.TransferCenter, strings.navTransfer, Icons.Default.SwapHoriz),
-                Triple(AirRoute.DeviceDiscovery, strings.navConnect, Icons.Default.WifiFind),
-                Triple(AirRoute.MoreHub, strings.navMore, Icons.Default.Apps)
-            )
+            val topLevelItems = remember(strings) {
+                listOf(
+                    Triple(AirRoute.Dashboard, strings.navDashboard, Icons.Default.Dashboard),
+                    Triple(AirRoute.Studio, strings.navStudio, Icons.Default.CameraAlt),
+                    Triple(AirRoute.AirControl, strings.navControl, Icons.Default.Gesture),
+                    Triple(AirRoute.ScreenWorkspace, strings.navScreen, Icons.Default.Screenshot),
+                    Triple(AirRoute.TransferCenter, strings.navTransfer, Icons.Default.SwapHoriz),
+                    Triple(AirRoute.DeviceDiscovery, strings.navConnect, Icons.Default.WifiFind),
+                    Triple(AirRoute.MoreHub, strings.navMore, Icons.Default.Apps)
+                )
+            }
 
             val showChrome = currentDest?.hasRoute(AirRoute.Onboarding::class) != true
             val useRail = widthSizeClass != WindowWidthSizeClass.Compact
@@ -337,7 +317,9 @@ fun AirLinkXRoot(
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        val startDestination: AirRoute = if (prefs.onboardingCompleted) AirRoute.Dashboard else AirRoute.Onboarding
+                        val startDestination: AirRoute = remember {
+                            if (prefs.onboardingCompleted) AirRoute.Dashboard else AirRoute.Onboarding
+                        }
                         NavHost(navController = navController, startDestination = startDestination) {
                             composable<AirRoute.Onboarding> {
                                 OnboardingScreen(
@@ -365,54 +347,17 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.Dashboard> {
-                                val activeProfile = profiles.firstOrNull { it.id == prefs.activeProfileId }
-                                DashboardScreen(
-                                    prefs = prefs,
-                                    visionDiagnostics = diagnostics,
-                                    modelState = modelState,
-                                    capabilities = capabilities,
-                                    activeProfile = activeProfile,
-                                    selectedPeer = selectedPeer,
-                                    transfers = transfers,
-                                    actionLogs = actionLogs,
-                                    browserServerRunning = browserState.isRunning,
-                                    onNavigate = ::navigateRoute,
-                                    onDownloadModel = viewModel::downloadHandModel,
-                                    onToggleLanguage = {
-                                        val next = if (prefs.language == AppLanguage.ENGLISH) AppLanguage.ARABIC else AppLanguage.ENGLISH
-                                        viewModel.setLanguage(next)
-                                    },
-                                    linoState = linoState,
-                                    recentVoiceCommands = voiceCommands,
-                                    onTalkToLino = viewModel::talkToLino,
-                                    onToggleLinoBackground = viewModel::setLinoBackgroundEnabled,
-                                    onPauseLino = viewModel::pauseLino,
-                                    onResumeLino = viewModel::resumeLino,
-                                    onDisableLino = viewModel::disableLino,
-                                    onSubmitLinoCommand = viewModel::submitLinoTextCommand,
-                                    onResolveLinoConfirm = viewModel::resolveLinoConfirmation,
-                                    onRefreshCapabilities = viewModel::refreshCapabilities,
-                                    onQuickVolume = viewModel::runQuickDeviceVolume,
-                                    onQuickMediaToggle = viewModel::runQuickMediaToggle,
-                                    onQuickWifiPanel = viewModel::runQuickWifiPanel,
-                                    onQuickCamera = viewModel::runQuickCamera,
-                                    onQuickLock = viewModel::runQuickLockDevice,
-                                    onQuickScreenshot = viewModel::triggerScreenshotRequest
-                                )
+                                DashboardRoute(viewModel = viewModel, prefs = prefs, onNavigate = ::navigateRoute)
                             }
                             composable<AirRoute.Studio> {
-                                LiveGestureStudioScreen(
-                                    visionEngine = viewModel.getVisionEngine(),
-                                    diagnostics = diagnostics,
-                                    latestFrame = latestFrame,
-                                    modelState = modelState,
+                                StudioRoute(
+                                    viewModel = viewModel,
                                     showOverlay = prefs.showDiagnosticOverlay,
-                                    onToggleOverlay = viewModel::setDiagnosticOverlay,
-                                    onDownloadModel = viewModel::downloadHandModel,
                                     onOpenConfig = { navigateRoute("gesture_config") }
                                 )
                             }
                             composable<AirRoute.GestureConfig> {
+                                val rules by viewModel.activeRules.collectAsStateWithLifecycle()
                                 GestureConfigurationScreen(
                                     activeProfileId = prefs.activeProfileId,
                                     rules = rules,
@@ -420,22 +365,11 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.AirControl> {
-                                AirControlScreen(
-                                    pointerState = pointerState,
-                                    mediaDeckStatus = mediaDeckStatus,
-                                    workspaceCommands = viewModel.workspaceCommands,
-                                    onCalibratePointer = viewModel::calibratePointerCenter,
-                                    onTriggerGrabshot = viewModel::triggerScreenshotRequest,
-                                    onManualMediaAction = { action, label ->
-                                        viewModel.logCustomTestAction(
-                                            com.example.airlinkx.core.domain.GestureType.AIR_PRESS,
-                                            action,
-                                            "Manual trigger: $label"
-                                        )
-                                    }
-                                )
+                                AirControlRoute(viewModel = viewModel)
                             }
                             composable<AirRoute.ScreenWorkspace> {
+                                val screenshots by viewModel.screenshots.collectAsStateWithLifecycle()
+                                val isRecording by viewModel.isScreenRecording.collectAsStateWithLifecycle()
                                 ScreenshotWorkspaceScreen(
                                     screenshots = screenshots,
                                     isRecording = isRecording,
@@ -453,6 +387,9 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.FileManager> {
+                                val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
+                                val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
+                                val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
                                 FileManagerScreen(
                                     stagedFiles = stagedFiles,
                                     availableStorageBytes = capabilities.availableStorageBytes,
@@ -467,6 +404,8 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.TransferCenter> {
+                                val transfers by viewModel.transfers.collectAsStateWithLifecycle()
+                                val pendingConsent by viewModel.pendingIncomingConsent.collectAsStateWithLifecycle()
                                 TransferCenterScreen(
                                     transfers = transfers,
                                     pendingConsent = pendingConsent,
@@ -478,6 +417,12 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.DeviceDiscovery> {
+                                val lanPeers by viewModel.discoveredLanPeers.collectAsStateWithLifecycle()
+                                val wifiDirectPeers by viewModel.wifiDirectPeers.collectAsStateWithLifecycle()
+                                val wifiDirectStatus by viewModel.wifiDirectStatus.collectAsStateWithLifecycle()
+                                val bluetoothPeers by viewModel.bluetoothDevices.collectAsStateWithLifecycle()
+                                val bluetoothStatus by viewModel.bluetoothStatus.collectAsStateWithLifecycle()
+                                val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
                                 DeviceDiscoveryScreen(
                                     lanPeers = lanPeers,
                                     wifiDirectPeers = wifiDirectPeers,
@@ -493,6 +438,7 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.QrPairing> {
+                                val activeSession by viewModel.activePairingSession.collectAsStateWithLifecycle()
                                 QrPairingScreen(
                                     activeSession = activeSession,
                                     onRefreshQr = viewModel::refreshPairingQr,
@@ -501,6 +447,8 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.ConnectedDevices> {
+                                val pairedDevices by viewModel.pairedDevices.collectAsStateWithLifecycle()
+                                val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
                                 ConnectedDevicesScreen(
                                     pairedDevices = pairedDevices,
                                     selectedPeer = selectedPeer,
@@ -510,6 +458,7 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.BrowserReceiver> {
+                                val browserState by viewModel.browserServerState.collectAsStateWithLifecycle()
                                 BrowserReceiverSetupScreen(
                                     serverState = browserState,
                                     onStartServer = viewModel::startBrowserReceiver,
@@ -517,9 +466,13 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.History> {
+                                val transfers by viewModel.transfers.collectAsStateWithLifecycle()
+                                val actionLogs by viewModel.actionLogs.collectAsStateWithLifecycle()
+                                val voiceCommands by viewModel.voiceCommands.collectAsStateWithLifecycle()
                                 HistoryScreen(transfers = transfers, actionLogs = actionLogs, voiceCommands = voiceCommands)
                             }
                             composable<AirRoute.Profiles> {
+                                val profiles by viewModel.profiles.collectAsStateWithLifecycle()
                                 ProfilesScreen(
                                     profiles = profiles,
                                     activeProfileId = prefs.activeProfileId,
@@ -531,6 +484,7 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.Settings> {
+                                val accessibilityEnabled by viewModel.accessibilityEnabled.collectAsStateWithLifecycle()
                                 SettingsScreen(
                                     prefs = prefs,
                                     accessibilityEnabled = accessibilityEnabled,
@@ -552,6 +506,7 @@ fun AirLinkXRoot(
                                 )
                             }
                             composable<AirRoute.Diagnostics> {
+                                val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
                                 DiagnosticsScreen(
                                     capabilities = capabilities,
                                     honestyMatrix = viewModel.honestyMatrix,
@@ -571,6 +526,104 @@ fun AirLinkXRoot(
             }
         }
     }
+}
+
+@Composable
+private fun DashboardRoute(
+    viewModel: MainViewModel,
+    prefs: UserPreferencesState,
+    onNavigate: (String) -> Unit
+) {
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val diagnostics by viewModel.visionDiagnostics.collectAsStateWithLifecycle()
+    val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
+    val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
+    val transfers by viewModel.transfers.collectAsStateWithLifecycle()
+    val actionLogs by viewModel.actionLogs.collectAsStateWithLifecycle()
+    val browserState by viewModel.browserServerState.collectAsStateWithLifecycle()
+    val linoState by viewModel.linoState.collectAsStateWithLifecycle()
+    val voiceCommands by viewModel.voiceCommands.collectAsStateWithLifecycle()
+    val activeProfile = remember(profiles, prefs.activeProfileId) {
+        profiles.firstOrNull { it.id == prefs.activeProfileId }
+    }
+
+    DashboardScreen(
+        prefs = prefs,
+        visionDiagnostics = diagnostics,
+        modelState = modelState,
+        capabilities = capabilities,
+        activeProfile = activeProfile,
+        selectedPeer = selectedPeer,
+        transfers = transfers,
+        actionLogs = actionLogs,
+        browserServerRunning = browserState.isRunning,
+        onNavigate = onNavigate,
+        onDownloadModel = viewModel::downloadHandModel,
+        onToggleLanguage = {
+            val next = if (prefs.language == AppLanguage.ENGLISH) AppLanguage.ARABIC else AppLanguage.ENGLISH
+            viewModel.setLanguage(next)
+        },
+        linoState = linoState,
+        recentVoiceCommands = voiceCommands,
+        onTalkToLino = viewModel::talkToLino,
+        onToggleLinoBackground = viewModel::setLinoBackgroundEnabled,
+        onPauseLino = viewModel::pauseLino,
+        onResumeLino = viewModel::resumeLino,
+        onDisableLino = viewModel::disableLino,
+        onSubmitLinoCommand = viewModel::submitLinoTextCommand,
+        onResolveLinoConfirm = viewModel::resolveLinoConfirmation,
+        onRefreshCapabilities = viewModel::refreshCapabilities,
+        onQuickVolume = viewModel::runQuickDeviceVolume,
+        onQuickMediaToggle = viewModel::runQuickMediaToggle,
+        onQuickWifiPanel = viewModel::runQuickWifiPanel,
+        onQuickCamera = viewModel::runQuickCamera,
+        onQuickLock = viewModel::runQuickLockDevice,
+        onQuickScreenshot = viewModel::triggerScreenshotRequest
+    )
+}
+
+@Composable
+private fun StudioRoute(
+    viewModel: MainViewModel,
+    showOverlay: Boolean,
+    onOpenConfig: () -> Unit
+) {
+    val diagnostics by viewModel.visionDiagnostics.collectAsStateWithLifecycle()
+    val latestFrame by viewModel.latestHandFrame.collectAsStateWithLifecycle()
+    val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+
+    LiveGestureStudioScreen(
+        visionEngine = viewModel.getVisionEngine(),
+        diagnostics = diagnostics,
+        latestFrame = latestFrame,
+        modelState = modelState,
+        showOverlay = showOverlay,
+        onToggleOverlay = viewModel::setDiagnosticOverlay,
+        onDownloadModel = viewModel::downloadHandModel,
+        onOpenConfig = onOpenConfig
+    )
+}
+
+@Composable
+private fun AirControlRoute(viewModel: MainViewModel) {
+    val pointerState by viewModel.pointerState.collectAsStateWithLifecycle()
+    val mediaDeckStatus by viewModel.mediaDeckStatus.collectAsStateWithLifecycle()
+
+    AirControlScreen(
+        pointerState = pointerState,
+        mediaDeckStatus = mediaDeckStatus,
+        workspaceCommands = viewModel.workspaceCommands,
+        onCalibratePointer = viewModel::calibratePointerCenter,
+        onTriggerGrabshot = viewModel::triggerScreenshotRequest,
+        onManualMediaAction = { action, label ->
+            viewModel.logCustomTestAction(
+                GestureType.AIR_PRESS,
+                action,
+                "Manual trigger: $label"
+            )
+        }
+    )
 }
 
 @Composable
