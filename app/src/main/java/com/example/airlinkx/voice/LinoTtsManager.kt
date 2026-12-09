@@ -5,8 +5,11 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.TtsVoiceInfo
 import java.util.Locale
 import java.util.UUID
@@ -24,6 +27,7 @@ class LinoTtsManager(
 ) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private var tts: TextToSpeech? = null
@@ -37,13 +41,31 @@ class LinoTtsManager(
     @Volatile
     private var selectedVoiceName: String = ""
     @Volatile
+    private var voiceStyle: LinoVoiceStyle = LinoVoiceStyle.SYSTEM_DEFAULT
+    @Volatile
     private var speechRate: Float = 1.0f
     @Volatile
     private var pitch: Float = 1.0f
 
+    private val initTimeoutRunnable = Runnable {
+        if (!isInitialized && !initFailed) {
+            initFailed = true
+            pendingUtterance = null
+            onSpeakingChanged(false)
+            onInitialized()
+        }
+    }
+
+    private val speakTimeoutRunnable = Runnable {
+        abandonAudioFocus()
+        onSpeakingChanged(false)
+    }
+
     init {
+        mainHandler.postDelayed(initTimeoutRunnable, 3500L)
         val created = runCatching {
             tts = TextToSpeech(appContext) { status ->
+                mainHandler.removeCallbacks(initTimeoutRunnable)
                 isInitialized = (status == TextToSpeech.SUCCESS)
                 initFailed = !isInitialized
                 val engine = tts
@@ -54,29 +76,33 @@ class LinoTtsManager(
                         }
 
                         override fun onDone(utteranceId: String?) {
+                            mainHandler.removeCallbacks(speakTimeoutRunnable)
                             abandonAudioFocus()
                             onSpeakingChanged(false)
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
+                            mainHandler.removeCallbacks(speakTimeoutRunnable)
                             abandonAudioFocus()
                             onSpeakingChanged(false)
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
+                            mainHandler.removeCallbacks(speakTimeoutRunnable)
                             abandonAudioFocus()
                             onSpeakingChanged(false)
                         }
 
                         override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                            mainHandler.removeCallbacks(speakTimeoutRunnable)
                             abandonAudioFocus()
                             onSpeakingChanged(false)
                         }
                     })
                     runCatching {
-                        engine.setSpeechRate(speechRate)
-                        engine.setPitch(pitch)
+                        engine.setSpeechRate(effectiveSpeechRate())
+                        engine.setPitch(effectivePitch())
                         if (selectedVoiceName.isNotBlank()) {
                             applyVoice(selectedVoiceName)
                         }
@@ -94,6 +120,7 @@ class LinoTtsManager(
             }
         }
         if (created.isFailure) {
+            mainHandler.removeCallbacks(initTimeoutRunnable)
             initFailed = true
             isInitialized = false
         }
@@ -101,14 +128,28 @@ class LinoTtsManager(
 
     fun isReady(): Boolean = isInitialized
 
+    private fun effectiveSpeechRate(): Float =
+        (speechRate * voiceStyle.rateMultiplier).coerceIn(0.6f, 1.8f)
+
+    private fun effectivePitch(): Float =
+        (pitch * voiceStyle.pitchMultiplier).coerceIn(0.6f, 1.6f)
+
+    fun setVoiceStyle(style: LinoVoiceStyle) {
+        voiceStyle = style
+        runCatching {
+            tts?.setSpeechRate(effectiveSpeechRate())
+            tts?.setPitch(effectivePitch())
+        }
+    }
+
     fun setSpeechRate(rate: Float) {
         speechRate = rate.coerceIn(0.6f, 1.8f)
-        runCatching { tts?.setSpeechRate(speechRate) }
+        runCatching { tts?.setSpeechRate(effectiveSpeechRate()) }
     }
 
     fun setPitch(value: Float) {
         pitch = value.coerceIn(0.6f, 1.6f)
-        runCatching { tts?.setPitch(pitch) }
+        runCatching { tts?.setPitch(effectivePitch()) }
     }
 
     fun setVoiceByName(voiceName: String) {
@@ -205,8 +246,8 @@ class LinoTtsManager(
 
         val outcome = runCatching {
             requestAudioFocus()
-            engine.setSpeechRate(speechRate)
-            engine.setPitch(pitch)
+            engine.setSpeechRate(effectiveSpeechRate())
+            engine.setPitch(effectivePitch())
 
             val desiredLocale = if (languageCode == "ar") Locale("ar") else Locale.US
             val customVoice = if (selectedVoiceName.isNotBlank()) {
@@ -228,20 +269,25 @@ class LinoTtsManager(
                 }
             }
 
+            mainHandler.removeCallbacks(speakTimeoutRunnable)
+            mainHandler.postDelayed(speakTimeoutRunnable, 12_000L)
             val id = "lino_${UUID.randomUUID()}"
             val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
             if (result == TextToSpeech.ERROR) {
+                mainHandler.removeCallbacks(speakTimeoutRunnable)
                 abandonAudioFocus()
                 onSpeakingChanged(false)
             }
         }
         if (outcome.isFailure) {
+            mainHandler.removeCallbacks(speakTimeoutRunnable)
             abandonAudioFocus()
             onSpeakingChanged(false)
         }
     }
 
     fun stop() {
+        mainHandler.removeCallbacks(speakTimeoutRunnable)
         pendingUtterance = null
         runCatching { tts?.stop() }
         abandonAudioFocus()
@@ -249,6 +295,7 @@ class LinoTtsManager(
     }
 
     fun shutdown() {
+        mainHandler.removeCallbacksAndMessages(null)
         pendingUtterance = null
         runCatching {
             tts?.stop()

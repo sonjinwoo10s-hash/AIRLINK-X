@@ -3,6 +3,7 @@ package com.example.airlinkx.connect
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
@@ -302,6 +303,42 @@ class BluetoothTransferManager(
     private val cancelFlags = ConcurrentHashMap<String, Boolean>()
     private var serverSocket: BluetoothServerSocket? = null
     private var acceptJob: Job? = null
+    private var discoveryReceiverRegistered = false
+    private val discoveredNearby = LinkedHashMap<String, DiscoveredPeer>()
+
+    private val btDiscoveryReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
+        override fun onReceive(ctx: Context, intent: Intent) {
+            when (intent.action) {
+                BluetoothDevice.ACTION_FOUND -> {
+                    if (!hasBluetoothPermissions()) return
+                    val dev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (dev != null && !dev.address.isNullOrBlank()) {
+                        val peer = DiscoveredPeer(
+                            id = "bt_${dev.address}",
+                            displayName = dev.name ?: dev.address,
+                            hostAddress = dev.address,
+                            port = 0,
+                            channel = TransportChannel.BLUETOOTH,
+                            isTrusted = dev.bondState == BluetoothDevice.BOND_BONDED
+                        )
+                        synchronized(discoveredNearby) {
+                            discoveredNearby[peer.id] = peer
+                        }
+                        mergeAndEmitDevices()
+                    }
+                }
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    _status.value = "Bluetooth scan finished (${_devices.value.size} device(s))"
+                }
+            }
+        }
+    }
 
     fun hasBluetoothPermissions(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -313,7 +350,32 @@ class BluetoothTransferManager(
     }
 
     @SuppressLint("MissingPermission")
-    fun refreshBondedDevices() {
+    private fun mergeAndEmitDevices() {
+        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = mgr?.adapter ?: return
+        if (!hasBluetoothPermissions() || !adapter.isEnabled) return
+        val bonded = adapter.bondedDevices.orEmpty().associate { dev ->
+            val id = "bt_${dev.address}"
+            id to DiscoveredPeer(
+                id = id,
+                displayName = dev.name ?: dev.address,
+                hostAddress = dev.address,
+                port = 0,
+                channel = TransportChannel.BLUETOOTH,
+                isTrusted = true
+            )
+        }
+        val merged = LinkedHashMap<String, DiscoveredPeer>(bonded)
+        synchronized(discoveredNearby) {
+            discoveredNearby.forEach { (id, peer) ->
+                if (!merged.containsKey(id)) merged[id] = peer
+            }
+        }
+        _devices.value = merged.values.toList()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun refreshBondedDevices(startDiscoveryScan: Boolean = true) {
         val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter: BluetoothAdapter? = mgr?.adapter
         if (adapter == null) {
@@ -328,17 +390,28 @@ class BluetoothTransferManager(
             _status.value = "Bluetooth is turned off."
             return
         }
-        val bonded = adapter.bondedDevices.orEmpty().map { dev ->
-            DiscoveredPeer(
-                id = "bt_${dev.address}",
-                displayName = dev.name ?: dev.address,
-                hostAddress = dev.address,
-                port = 0,
-                channel = TransportChannel.BLUETOOTH
-            )
+        mergeAndEmitDevices()
+        if (startDiscoveryScan) {
+            if (!discoveryReceiverRegistered) {
+                val filter = IntentFilter().apply {
+                    addAction(BluetoothDevice.ACTION_FOUND)
+                    addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+                }
+                ContextCompat.registerReceiver(context, btDiscoveryReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+                discoveryReceiverRegistered = true
+            }
+            if (adapter.isDiscovering) {
+                adapter.cancelDiscovery()
+            }
+            val started = runCatching { adapter.startDiscovery() }.getOrDefault(false)
+            _status.value = if (started) {
+                "Scanning Bluetooth (${_devices.value.size} paired so far)..."
+            } else {
+                "Found ${_devices.value.size} paired Bluetooth device(s) (encrypted RFCOMM fallback)"
+            }
+        } else {
+            _status.value = "Found ${_devices.value.size} paired Bluetooth device(s) (encrypted RFCOMM fallback)"
         }
-        _devices.value = bonded
-        _status.value = "Found ${bonded.size} paired Bluetooth device(s) (encrypted RFCOMM fallback)"
     }
 
     @SuppressLint("MissingPermission")
@@ -659,7 +732,16 @@ class BluetoothTransferManager(
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun release() {
+        if (discoveryReceiverRegistered) {
+            runCatching { context.unregisterReceiver(btDiscoveryReceiver) }
+            discoveryReceiverRegistered = false
+        }
+        if (hasBluetoothPermissions()) {
+            val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            runCatching { mgr?.adapter?.cancelDiscovery() }
+        }
         acceptJob?.cancel()
         acceptJob = null
         runCatching { serverSocket?.close() }

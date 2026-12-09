@@ -106,16 +106,18 @@ class LinoWakeWordDetector {
     }
 
     /**
-     * Stateful multi-frame syllable onset tracker so transient clicks or single spikes do not wake SpeechRecognizer.
+     * Stateful multi-frame syllable onset + modulation tracker so steady fans/clicks do not wake SpeechRecognizer.
      */
     class AcousticWakeGate(
         private val minRmsThreshold: Float = 0.14f,
         private val requiredConsecutiveSpeechFrames: Int = 2
     ) {
         private var consecutiveSpeechFrames = 0
+        private val recentRmsWindow = ArrayDeque<Float>(6)
 
         fun reset() {
             consecutiveSpeechFrames = 0
+            recentRmsWindow.clear()
         }
 
         fun evaluateFrame(
@@ -124,12 +126,19 @@ class LinoWakeWordDetector {
             sampleRateHz: Int = 16_000
         ): Pair<AcousticSpeechFrame, Boolean> {
             val analysis = analyzeAcousticFrame(samples, sampleCount, sampleRateHz, minRmsThreshold)
+            recentRmsWindow.addLast(analysis.rmsNormalized)
+            if (recentRmsWindow.size > 6) recentRmsWindow.removeFirst()
+
             if (analysis.isSpeechCandidate) {
                 consecutiveSpeechFrames++
             } else {
                 consecutiveSpeechFrames = 0
             }
-            val shouldTriggerKws = consecutiveSpeechFrames >= requiredConsecutiveSpeechFrames
+            val minRms = recentRmsWindow.minOrNull() ?: 0f
+            val maxRms = recentRmsWindow.maxOrNull() ?: 0f
+            // Speech naturally exhibits envelope variation over time OR clear strong onset
+            val hasSpeechEnvelope = (maxRms - minRms) >= 0.04f || analysis.voiceBandRatio >= 0.60f
+            val shouldTriggerKws = consecutiveSpeechFrames >= requiredConsecutiveSpeechFrames && hasSpeechEnvelope
             return analysis to shouldTriggerKws
         }
     }

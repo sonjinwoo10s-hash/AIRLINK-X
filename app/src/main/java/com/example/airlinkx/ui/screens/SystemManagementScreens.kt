@@ -1,10 +1,13 @@
 package com.example.airlinkx.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,19 +25,27 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +56,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,13 +68,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
+import com.example.airlinkx.core.domain.AirActionType
 import com.example.airlinkx.core.domain.AppLanguage
+import com.example.airlinkx.core.domain.AppThemeMode
 import com.example.airlinkx.core.domain.CapabilityLevel
 import com.example.airlinkx.core.domain.DeviceCapabilitiesReport
 import com.example.airlinkx.core.domain.FeatureHonestyStatus
 import com.example.airlinkx.core.domain.FeatureStatusEntry
+import com.example.airlinkx.core.domain.GestureType
+import com.example.airlinkx.core.domain.LinoUiState
+import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.PowerMode
+import com.example.airlinkx.core.domain.SmartRoutineConditionType
+import com.example.airlinkx.core.domain.SmartRoutineConfig
+import com.example.airlinkx.core.domain.SmartRoutineTriggerType
 import com.example.airlinkx.core.domain.TransferItem
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.UserPreferencesState
@@ -345,11 +366,20 @@ fun SettingsScreen(
     onSetLinoTtsEnabled: (Boolean) -> Unit = {},
     onSetLinoConfirmSensitive: (Boolean) -> Unit = {},
     onSetLinoResumeOnBoot: (Boolean) -> Unit = {},
-    onSetLinoConfidenceThreshold: (Float) -> Unit = {}
+    onSetLinoConfidenceThreshold: (Float) -> Unit = {},
+    onSetThemeMode: (AppThemeMode) -> Unit = {},
+    linoUiState: LinoUiState = LinoUiState(),
+    onSetLinoVoiceStyle: (LinoVoiceStyle) -> Unit = {},
+    onSetLinoTtsVoiceName: (String) -> Unit = {},
+    onSetLinoTtsSpeechRate: (Float) -> Unit = {},
+    onSetLinoTtsPitch: (Float) -> Unit = {},
+    onPreviewLinoVoice: () -> Unit = {},
+    onOpenPrivacyCenter: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
     var wakeWordDraft by remember(prefs.linoWakeWord) { mutableStateOf(prefs.linoWakeWord) }
+    var voiceMenuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -371,6 +401,19 @@ fun SettingsScreen(
                             onClick = { onSetLanguage(lang) },
                             label = { Text(lang.displayName) },
                             modifier = Modifier.testTag("settings_lang_${lang.code}")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(s.themeModeSetting, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = prefs.themeMode == mode,
+                            onClick = { onSetThemeMode(mode) },
+                            label = { Text(s.themeModeLabel(mode)) },
+                            modifier = Modifier.testTag("theme_mode_${mode.name}")
                         )
                     }
                 }
@@ -467,6 +510,90 @@ fun SettingsScreen(
                     onValueChange = onSetLinoConfidenceThreshold,
                     valueRange = 0.35f..0.85f
                 )
+
+                Spacer(Modifier.height(8.dp))
+                Text(s.linoVoiceStyleSetting, style = MaterialTheme.typography.titleSmall, color = Cyan400)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinoVoiceStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = prefs.linoVoiceStyle == style,
+                            onClick = { onSetLinoVoiceStyle(style) },
+                            label = { Text(s.voiceStyleLabel(style)) },
+                            modifier = Modifier.testTag("voice_style_${style.name}")
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("${s.linoTtsRateLabel}: ${"%.2f".format(prefs.linoTtsSpeechRate)}x")
+                Slider(
+                    value = prefs.linoTtsSpeechRate,
+                    onValueChange = onSetLinoTtsSpeechRate,
+                    valueRange = 0.6f..1.6f
+                )
+
+                Text("${s.linoTtsPitchLabel}: ${"%.2f".format(prefs.linoTtsPitch)}x")
+                Slider(
+                    value = prefs.linoTtsPitch,
+                    onValueChange = onSetLinoTtsPitch,
+                    valueRange = 0.7f..1.4f
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (linoUiState.availableVoices.isNotEmpty()) {
+                        Box(Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { voiceMenuExpanded = true },
+                                modifier = Modifier.fillMaxWidth().testTag("settings_tts_voice_picker")
+                            ) {
+                                Text(
+                                    text = prefs.linoTtsVoiceName.ifBlank { "System Voice (${linoUiState.availableVoices.size})" },
+                                    maxLines = 1
+                                )
+                            }
+                            DropdownMenu(expanded = voiceMenuExpanded, onDismissRequest = { voiceMenuExpanded = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("System Default") },
+                                    onClick = {
+                                        onSetLinoTtsVoiceName("")
+                                        voiceMenuExpanded = false
+                                    }
+                                )
+                                linoUiState.availableVoices.take(15).forEach { voice ->
+                                    DropdownMenuItem(
+                                        text = { Text("${voice.displayName} (${voice.localeTag})") },
+                                        onClick = {
+                                            onSetLinoTtsVoiceName(voice.name)
+                                            voiceMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = onPreviewLinoVoice, modifier = Modifier.testTag("settings_preview_voice_btn")) {
+                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.previewVoice)
+                    }
+                }
+            }
+
+            GlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.privacyCenterTitle, style = MaterialTheme.typography.titleMedium)
+                        Text("Inspect permissions & wipe local voice/action/transfer logs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = onOpenPrivacyCenter, modifier = Modifier.testTag("settings_open_privacy_btn")) {
+                        Text(s.privacyCenterTitle)
+                    }
+                }
             }
         }
     }
@@ -595,6 +722,371 @@ fun AboutScreen() {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SmartRoutinesScreen(
+    routines: List<SmartRoutineConfig>,
+    pendingConfirmation: SmartRoutineConfig?,
+    onSaveRoutine: (
+        name: String,
+        triggerType: SmartRoutineTriggerType,
+        triggerValue: String,
+        conditionType: SmartRoutineConditionType,
+        actionSequence: List<AirActionType>,
+        actionParameter: String,
+        requiresConfirmation: Boolean
+    ) -> Unit,
+    onToggleRoutine: (Long, Boolean) -> Unit,
+    onDeleteRoutine: (Long) -> Unit,
+    onRunNow: (SmartRoutineConfig) -> Unit,
+    onResolveConfirmation: (Boolean) -> Unit
+) {
+    val s = LocalAppStrings.current
+    var nameDraft by remember { mutableStateOf("") }
+    var triggerType by remember { mutableStateOf(SmartRoutineTriggerType.GESTURE) }
+    var triggerValue by remember { mutableStateOf(GestureType.OPEN_PALM.name) }
+    var conditionType by remember { mutableStateOf(SmartRoutineConditionType.NONE) }
+    var primaryAction by remember { mutableStateOf(AirActionType.SCREEN_START_CAPTURE) }
+    var secondaryAction by remember { mutableStateOf(AirActionType.NONE) }
+    var requiresConfirm by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(modifier = Modifier.widthIn(max = 940.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            SectionHeader(title = s.routinesTitle, icon = Icons.Default.AutoAwesome)
+
+            pendingConfirmation?.let { pending ->
+                GlassCard(accentBorder = true) {
+                    Text("Confirm Routine: ${pending.name}", style = MaterialTheme.typography.titleMedium, color = Amber400)
+                    Spacer(Modifier.height(6.dp))
+                    Text(pending.actionSequence.joinToString(" → ") { s.actionLabel(it) }, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onResolveConfirmation(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Navy950),
+                            modifier = Modifier.testTag("routine_confirm_yes")
+                        ) { Text(s.approve, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(onClick = { onResolveConfirmation(false) }) { Text(s.cancel) }
+                    }
+                }
+            }
+
+            // Starter Quick Templates
+            GlassCard {
+                Text("1-Tap Starter Templates", style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            onSaveRoutine(
+                                "Quiet Study Pause",
+                                SmartRoutineTriggerType.GESTURE,
+                                GestureType.CLOSED_FIST.name,
+                                SmartRoutineConditionType.NONE,
+                                listOf(AirActionType.MEDIA_PAUSE, AirActionType.MEDIA_VOLUME_DOWN),
+                                "",
+                                false
+                            )
+                        },
+                        modifier = Modifier.testTag("routine_preset_quiet")
+                    ) { Text("Fist → Pause & Vol Down") }
+                    OutlinedButton(
+                        onClick = {
+                            onSaveRoutine(
+                                "Voice Grabshot & Preview",
+                                SmartRoutineTriggerType.VOICE_PHRASE,
+                                "capture studio",
+                                SmartRoutineConditionType.NONE,
+                                listOf(AirActionType.SCREEN_START_CAPTURE),
+                                "",
+                                false
+                            )
+                        },
+                        modifier = Modifier.testTag("routine_preset_capture")
+                    ) { Text("\"capture studio\" → Screenshot") }
+                    OutlinedButton(
+                        onClick = {
+                            onSaveRoutine(
+                                "Auto Transfer on Peer",
+                                SmartRoutineTriggerType.DEVICE_CONNECTED,
+                                "",
+                                SmartRoutineConditionType.WIFI_CONNECTED,
+                                listOf(AirActionType.TRANSFER_START),
+                                "",
+                                true
+                            )
+                        },
+                        modifier = Modifier.testTag("routine_preset_peer")
+                    ) { Text("Peer Connected → Transfer") }
+                }
+            }
+
+            // Active Routines List
+            GlassCard {
+                Text("Configured Routines (${routines.size})", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                if (routines.isEmpty()) {
+                    Text(s.noItemsYet, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    routines.forEach { routine ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(routine.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "${routine.triggerType.name} (${routine.triggerValue.ifBlank { "Any" }}) • ${routine.actionSequence.joinToString(" + ") { s.actionLabel(it) }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Sky400
+                                )
+                            }
+                            OutlinedButton(onClick = { onRunNow(routine) }) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = s.runNow, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(s.runNow)
+                            }
+                            Switch(checked = routine.enabled, onCheckedChange = { onToggleRoutine(routine.id, it) })
+                            IconButton(onClick = { onDeleteRoutine(routine.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = s.delete, tint = Rose400)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Custom Routine Builder
+            GlassCard(accentBorder = true) {
+                Text("Build Custom Routine", style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("Routine Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("routine_name_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Trigger Type", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        SmartRoutineTriggerType.GESTURE,
+                        SmartRoutineTriggerType.VOICE_PHRASE,
+                        SmartRoutineTriggerType.DEVICE_CONNECTED,
+                        SmartRoutineTriggerType.MANUAL
+                    ).forEach { tt ->
+                        FilterChip(
+                            selected = triggerType == tt,
+                            onClick = {
+                                triggerType = tt
+                                if (tt == SmartRoutineTriggerType.GESTURE && triggerValue.isBlank()) {
+                                    triggerValue = GestureType.OPEN_PALM.name
+                                }
+                            },
+                            label = { Text(tt.name.replace('_', ' ')) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (triggerType == SmartRoutineTriggerType.GESTURE) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            GestureType.OPEN_PALM,
+                            GestureType.CLOSED_FIST,
+                            GestureType.PINCH,
+                            GestureType.TWO_FINGER,
+                            GestureType.SWIPE_UP,
+                            GestureType.SWIPE_DOWN,
+                            GestureType.GRABSHOT_SEQUENCE
+                        ).forEach { g ->
+                            FilterChip(
+                                selected = triggerValue == g.name,
+                                onClick = { triggerValue = g.name },
+                                label = { Text(s.gestureLabel(g), style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                } else if (triggerType != SmartRoutineTriggerType.MANUAL) {
+                    OutlinedTextField(
+                        value = triggerValue,
+                        onValueChange = { triggerValue = it },
+                        label = {
+                            Text(if (triggerType == SmartRoutineTriggerType.VOICE_PHRASE) "Trigger Voice Phrase" else "Peer Keyword (blank = any)")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("routine_trigger_value_input")
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("Condition", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmartRoutineConditionType.entries.forEach { cond ->
+                        FilterChip(
+                            selected = conditionType == cond,
+                            onClick = { conditionType = cond },
+                            label = { Text(cond.name.replace('_', ' '), style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("Primary Action", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        AirActionType.SCREEN_START_CAPTURE,
+                        AirActionType.MEDIA_TOGGLE_PLAY_PAUSE,
+                        AirActionType.MEDIA_PAUSE,
+                        AirActionType.MEDIA_VOLUME_UP,
+                        AirActionType.MEDIA_VOLUME_DOWN,
+                        AirActionType.NAV_SCROLL_DOWN,
+                        AirActionType.TRANSFER_START
+                    ).forEach { act ->
+                        FilterChip(
+                            selected = primaryAction == act,
+                            onClick = { primaryAction = act },
+                            label = { Text(s.actionLabel(act), style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                SettingSwitchRow("Require Confirmation Before Run", requiresConfirm) { requiresConfirm = it }
+
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val seq = listOfNotNull(
+                            primaryAction.takeIf { it != AirActionType.NONE },
+                            secondaryAction.takeIf { it != AirActionType.NONE }
+                        )
+                        onSaveRoutine(nameDraft, triggerType, triggerValue, conditionType, seq, "", requiresConfirm)
+                        nameDraft = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("routine_save_btn")
+                ) {
+                    Text(s.createRoutine, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PrivacySecurityScreen(
+    accessibilityEnabled: Boolean,
+    voiceCount: Int,
+    actionCount: Int,
+    transferCount: Int,
+    screenshotCount: Int,
+    modelReady: Boolean,
+    onClearVoice: () -> Unit,
+    onClearActions: () -> Unit,
+    onClearTransfers: () -> Unit,
+    onClearAll: () -> Unit,
+    onDeleteHandModel: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val context = LocalContext.current
+    val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(modifier = Modifier.widthIn(max = 900.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            SectionHeader(title = s.privacyCenterTitle, icon = Icons.Default.PrivacyTip)
+
+            GlassCard(accentBorder = true) {
+                Text("Sensor & Encryption Safeguards", style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Spacer(Modifier.height(8.dp))
+                PrivacyStatusRow("Camera Access (User-Initiated Only)", camGranted)
+                PrivacyStatusRow("Microphone Access (No Audio Stored)", micGranted)
+                PrivacyStatusRow("Optional Accessibility Dispatch", accessibilityEnabled)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "• Voice transcripts are normalized locally; raw microphone audio is never saved or uploaded.\n" +
+                        "• File transfers enforce per-session EC/AES-256-GCM framing & SHA-256 integrity verification.\n" +
+                        "• Media selection uses the zero-permission Android Photo Picker / SAF.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            GlassCard {
+                Text("Stored Local Database Records", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                PrivacyCountRow("LINO Voice Command Logs", voiceCount, "Clear", onClearVoice, "clear_voice_btn")
+                PrivacyCountRow("Air Gesture Action Logs", actionCount, "Clear", onClearActions, "clear_actions_btn")
+                PrivacyCountRow("Transfer History Entries", transferCount, "Clear", onClearTransfers, "clear_transfers_btn")
+                PrivacyCountRow("Screenshot Records ($screenshotCount)", screenshotCount, null, {}, "")
+
+                if (modelReady) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onDeleteHandModel, modifier = Modifier.testTag("delete_model_btn")) {
+                        Text("Remove Downloaded MediaPipe Hand Model (~7.5 MB)")
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onClearAll,
+                    colors = ButtonDefaults.buttonColors(containerColor = Rose400, contentColor = Navy950),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("wipe_all_data_btn")
+                ) {
+                    Text(s.wipeAllLocalData, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyStatusRow(label: String, granted: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        StatusPill(label = if (granted) "Active" else "Standby", active = granted, activeColor = Emerald400)
+    }
+}
+
+@Composable
+private fun PrivacyCountRow(
+    label: String,
+    count: Int,
+    buttonLabel: String?,
+    onAction: () -> Unit,
+    tag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("$label: $count", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        if (buttonLabel != null) {
+            OutlinedButton(onClick = onAction, modifier = Modifier.testTag(tag)) {
+                Text(buttonLabel)
             }
         }
     }

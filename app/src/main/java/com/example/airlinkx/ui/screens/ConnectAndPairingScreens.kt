@@ -79,9 +79,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.airlinkx.connect.BrowserServerState
+import com.example.airlinkx.connect.CompanionRelayState
+import com.example.airlinkx.connect.CompanionRelayStatus
 import com.example.airlinkx.connect.QrCodeEngine
 import com.example.airlinkx.core.domain.DiscoveredPeer
 import com.example.airlinkx.core.domain.PairingSession
+import com.example.airlinkx.core.domain.TransportChannel
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.SectionHeader
@@ -109,7 +112,9 @@ fun DeviceDiscoveryScreen(
     onScanWifiDirect: () -> Unit,
     onScanBluetooth: () -> Unit,
     onSelectPeer: (DiscoveredPeer) -> Unit,
-    onManualConnect: (String, Int, String, String) -> Unit
+    onManualConnect: (String, Int, String, String) -> Unit,
+    onConnectWifiDirect: (DiscoveredPeer) -> Unit = {},
+    onDisconnectWifiDirect: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     var manualIp by remember { mutableStateOf("") }
@@ -150,8 +155,21 @@ fun DeviceDiscoveryScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Wi-Fi Direct: $wifiDirectStatus", style = MaterialTheme.typography.labelSmall, color = Sky400)
-                Text("Bluetooth: $bluetoothStatus", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Wi-Fi Direct: $wifiDirectStatus", style = MaterialTheme.typography.labelSmall, color = Sky400)
+                        Text("Bluetooth: $bluetoothStatus", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (wifiDirectStatus.contains("Group", ignoreCase = true) || wifiDirectStatus.contains("Connected", ignoreCase = true)) {
+                        OutlinedButton(onClick = onDisconnectWifiDirect, modifier = Modifier.testTag("disconnect_wifidirect_btn")) {
+                            Text(s.disconnect)
+                        }
+                    }
+                }
             }
 
             // Discovered Peers List
@@ -167,11 +185,17 @@ fun DeviceDiscoveryScreen(
                     allPeers.forEach { peer ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(peer.displayName, style = MaterialTheme.typography.bodyLarge)
                                 Text("${peer.hostAddress}:${peer.port} • ${s.channelLabel(peer.channel)}", style = MaterialTheme.typography.labelSmall, color = Sky400)
+                            }
+                            if (peer.channel == TransportChannel.WIFI_DIRECT && !peer.isConnected) {
+                                OutlinedButton(onClick = { onConnectWifiDirect(peer) }) {
+                                    Text("Connect")
+                                }
                             }
                             Button(
                                 onClick = { onSelectPeer(peer) },
@@ -527,9 +551,22 @@ fun ConnectedDevicesScreen(
 fun BrowserReceiverSetupScreen(
     serverState: BrowserServerState,
     onStartServer: () -> Unit,
-    onStopServer: () -> Unit
+    onStopServer: () -> Unit,
+    relayState: CompanionRelayState = CompanionRelayState(),
+    onConnectRelay: (String, String, String) -> Unit = { _, _, _ -> },
+    onDisconnectRelay: () -> Unit = {},
+    onSendRelayNote: (String) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
+    var relayUrl by remember(relayState.serverUrl) {
+        mutableStateOf(relayState.serverUrl.ifBlank { "ws://192.168.1.100:8080" })
+    }
+    var relayRoom by remember(relayState.roomId) {
+        mutableStateOf(relayState.roomId.ifBlank { "airlink-room-1" })
+    }
+    var relaySecret by remember { mutableStateOf("") }
+    var relayNote by remember { mutableStateOf("") }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -617,14 +654,104 @@ fun BrowserReceiverSetupScreen(
                 }
             }
 
-            GlassCard {
-                Text("Cross-Network HTTPS / WebRTC Companion Server", style = MaterialTheme.typography.titleMedium, color = Sky400)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "For transfers across different networks or browsers requiring HTTPS secure context, deploy the included Node.js companion server located in /companion-server/ in the repository.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            // Cross-Network Companion WebSocket Relay Client
+            val relayJoined = relayState.status == CompanionRelayStatus.JOINED
+            GlassCard(accentBorder = relayJoined) {
+                SectionHeader(
+                    title = s.companionRelayTitle,
+                    subtitle = "Connects to companion-server/src/index.js over WebSocket (ws/wss)",
+                    icon = Icons.Default.WifiFind,
+                    trailing = {
+                        StatusPill(
+                            label = if (relayJoined) "Joined (${relayState.peerCount} peers)" else relayState.status.name,
+                            active = relayJoined,
+                            activeColor = Emerald400,
+                            inactiveColor = if (relayState.status == CompanionRelayStatus.ERROR) Rose400 else Sky400
+                        )
+                    }
                 )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = relayUrl,
+                    onValueChange = { relayUrl = it },
+                    label = { Text("Companion WebSocket URL (ws:// or wss://)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("relay_url_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = relayRoom,
+                        onValueChange = { relayRoom = it },
+                        label = { Text("Room ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("relay_room_input")
+                    )
+                    OutlinedTextField(
+                        value = relaySecret,
+                        onValueChange = { relaySecret = it },
+                        label = { Text("Shared Secret (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("relay_secret_input")
+                    )
+                }
+                if (relayState.lastError != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(relayState.lastError, style = MaterialTheme.typography.labelSmall, color = Rose400)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            if (relayJoined || relayState.status == CompanionRelayStatus.CONNECTING) {
+                                onDisconnectRelay()
+                            } else {
+                                onConnectRelay(relayUrl, relayRoom, relaySecret)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (relayJoined) Rose400 else Cyan400,
+                            contentColor = Navy950
+                        ),
+                        modifier = Modifier.testTag("relay_connect_btn")
+                    ) {
+                        Text(if (relayJoined) s.disconnect else s.connectRelay, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (relayJoined) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = relayNote,
+                            onValueChange = { relayNote = it },
+                            label = { Text("Relay Message / Link Note") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("relay_note_input")
+                        )
+                        Button(
+                            onClick = {
+                                if (relayNote.isNotBlank()) {
+                                    onSendRelayNote(relayNote)
+                                    relayNote = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                            modifier = Modifier.testTag("relay_send_note_btn")
+                        ) { Text(s.sendNote, fontWeight = FontWeight.Bold) }
+                    }
+                }
+
+                if (relayState.messages.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    relayState.messages.takeLast(5).forEach { msg ->
+                        Text(
+                            text = "[${msg.type}] ${msg.sender}: ${msg.content}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Sky400
+                        )
+                    }
+                }
             }
         }
     }

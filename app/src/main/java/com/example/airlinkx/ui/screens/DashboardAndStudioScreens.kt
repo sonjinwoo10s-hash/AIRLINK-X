@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDownload
@@ -49,7 +50,9 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
@@ -108,6 +111,8 @@ import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.domain.HandTrackingFrame
 import com.example.airlinkx.core.domain.LinoState
 import com.example.airlinkx.core.domain.LinoUiState
+import com.example.airlinkx.core.domain.LinoVoiceStyle
+import com.example.airlinkx.core.domain.SmartRoutineConfig
 import com.example.airlinkx.core.domain.TransferItem
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.UserPreferencesState
@@ -162,7 +167,12 @@ fun DashboardScreen(
     onQuickWifiPanel: () -> Unit = {},
     onQuickCamera: () -> Unit = {},
     onQuickLock: () -> Unit = {},
-    onQuickScreenshot: () -> Unit = {}
+    onQuickScreenshot: () -> Unit = {},
+    smartRoutines: List<SmartRoutineConfig> = emptyList(),
+    pendingRoutine: SmartRoutineConfig? = null,
+    onResolveRoutineConfirm: (Boolean) -> Unit = {},
+    onSelectVoiceStyle: (LinoVoiceStyle) -> Unit = {},
+    onPreviewVoice: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val activeTransfers = transfers.count { it.status == TransferStatus.TRANSFERRING || it.status == TransferStatus.QUEUED }
@@ -216,8 +226,33 @@ fun DashboardScreen(
                 onDisable = onDisableLino,
                 onSubmitCommand = onSubmitLinoCommand,
                 onResolveConfirm = onResolveLinoConfirm,
-                onRefreshMicPerm = onRefreshCapabilities
+                onRefreshMicPerm = onRefreshCapabilities,
+                onSelectVoiceStyle = onSelectVoiceStyle,
+                onPreviewVoice = onPreviewVoice
             )
+
+            // Pending Smart Routine Confirmation Card
+            pendingRoutine?.let { routine ->
+                GlassCard(accentBorder = true) {
+                    SectionHeader(
+                        title = "${s.routinesTitle}: ${routine.name}",
+                        subtitle = "${routine.triggerType.name} → ${routine.actionSequence.joinToString(" → ") { s.actionLabel(it) }}",
+                        icon = Icons.Default.AutoAwesome
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onResolveRoutineConfirm(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Navy950),
+                            modifier = Modifier.testTag("dash_routine_confirm_yes")
+                        ) { Text(s.approve, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(
+                            onClick = { onResolveRoutineConfirm(false) },
+                            modifier = Modifier.testTag("dash_routine_confirm_no")
+                        ) { Text(s.cancel) }
+                    }
+                }
+            }
 
             // Huawei Mode Banner + Compatibility Honesty
             GlassCard {
@@ -344,8 +379,10 @@ fun DashboardScreen(
                     QuickTileButton(s.airControlTitle, Icons.Default.Gesture, "quick_control") { onNavigate("air_control") }
                     QuickTileButton(s.screenshotWorkspaceTitle, Icons.Default.Screenshot, "quick_screen") { onNavigate("screen") }
                     QuickTileButton(s.fileManagerTitle, Icons.Default.SwapHoriz, "quick_files") { onNavigate("files") }
+                    QuickTileButton("${s.routinesTitle} (${smartRoutines.count { it.enabled }})", Icons.Default.AutoAwesome, "quick_routines") { onNavigate("routines") }
                     QuickTileButton(s.qrPairingTitle, Icons.Default.QrCode2, "quick_qr") { onNavigate("qr_pairing") }
                     QuickTileButton(s.browserReceiverTitle, Icons.Default.Devices, "quick_browser") { onNavigate("browser_receiver") }
+                    QuickTileButton(s.privacyCenterTitle, Icons.Default.PrivacyTip, "quick_privacy") { onNavigate("privacy") }
                     QuickTileButton(s.diagnosticsTitle, Icons.Default.Memory, "quick_diag") { onNavigate("diagnostics") }
                     QuickTileButton(s.permissionsTitle, Icons.Default.Security, "quick_perms") { onNavigate("permissions") }
                     QuickTileButton(s.settingsTitle, Icons.Default.Settings, "quick_settings") { onNavigate("settings") }
@@ -415,7 +452,9 @@ private fun LinoAssistantHeroCard(
     onDisable: () -> Unit,
     onSubmitCommand: (String) -> Unit,
     onResolveConfirm: (Boolean) -> Unit,
-    onRefreshMicPerm: () -> Unit
+    onRefreshMicPerm: () -> Unit,
+    onSelectVoiceStyle: (LinoVoiceStyle) -> Unit = {},
+    onPreviewVoice: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     var commandText by remember { mutableStateOf("") }
@@ -566,13 +605,36 @@ private fun LinoAssistantHeroCard(
                 }
             }
 
+            // Quick Voice Persona Selector & Preview
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                LinoVoiceStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = prefs.linoVoiceStyle == style,
+                        onClick = { onSelectVoiceStyle(style) },
+                        label = { Text(s.voiceStyleLabel(style), style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("dash_voice_style_${style.name}")
+                    )
+                }
+                OutlinedButton(
+                    onClick = onPreviewVoice,
+                    modifier = Modifier.testTag("dash_voice_preview_btn")
+                ) {
+                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(s.previewVoice, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
             // Transcript & Response Feedback
             if (linoState.lastTranscript.isNotBlank() || linoState.lastResponse.isNotBlank() || linoState.lastError != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Navy950.copy(alpha = 0.7f))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
                         .padding(10.dp)
                         .testTag("dash_lino_response"),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -662,7 +724,7 @@ private fun LinoWaveformBar(rms: Float, state: LinoState) {
             .fillMaxWidth()
             .height(34.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Navy950.copy(alpha = 0.55f))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
     ) {
         val barCount = 24
         val spacing = size.width / (barCount * 2f + 1f)
@@ -703,14 +765,14 @@ private fun QuickTileButton(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Navy850)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = Cyan400, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }

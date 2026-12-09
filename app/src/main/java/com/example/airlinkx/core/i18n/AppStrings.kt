@@ -4,11 +4,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.example.airlinkx.core.domain.ActionCategory
 import com.example.airlinkx.core.domain.AirActionType
 import com.example.airlinkx.core.domain.AppLanguage
+import com.example.airlinkx.core.domain.AppThemeMode
 import com.example.airlinkx.core.domain.CapabilityLevel
 import com.example.airlinkx.core.domain.FeatureHonestyStatus
 import com.example.airlinkx.core.domain.GestureLifecycleState
 import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.domain.LinoState
+import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.TransportChannel
 
@@ -165,8 +167,50 @@ data class AppStrings(
     val linoPrivacyNote: String,
     val linoDisableListeningToggle: String,
     val linoBatteryOptimized: String,
-    val linoBatteryUnrestricted: String
+    val linoBatteryUnrestricted: String,
+    val themeModeSetting: String,
+    val linoVoiceStyleSetting: String,
+    val linoTtsRateLabel: String,
+    val linoTtsPitchLabel: String,
+    val previewVoice: String,
+    val routinesTitle: String,
+    val createRoutine: String,
+    val runNow: String,
+    val privacyCenterTitle: String,
+    val wipeAllLocalData: String,
+    val companionRelayTitle: String,
+    val connectRelay: String,
+    val sendNote: String
 ) {
+    fun themeModeLabel(mode: AppThemeMode): String = when (language) {
+        AppLanguage.ENGLISH -> when (mode) {
+            AppThemeMode.SYSTEM -> "System"
+            AppThemeMode.DARK -> "Dark"
+            AppThemeMode.LIGHT -> "Light"
+        }
+        AppLanguage.ARABIC -> when (mode) {
+            AppThemeMode.SYSTEM -> "تلقائي"
+            AppThemeMode.DARK -> "داكن"
+            AppThemeMode.LIGHT -> "فاتح"
+        }
+    }
+
+    fun voiceStyleLabel(style: LinoVoiceStyle): String = when (language) {
+        AppLanguage.ENGLISH -> when (style) {
+            LinoVoiceStyle.SYSTEM_DEFAULT -> "Default"
+            LinoVoiceStyle.FRIENDLY_MALE -> "Friendly Male"
+            LinoVoiceStyle.PROFESSIONAL_MALE -> "Pro Male"
+            LinoVoiceStyle.NATURAL_FEMALE -> "Natural Female"
+            LinoVoiceStyle.FRIENDLY_FEMALE -> "Warm Female"
+        }
+        AppLanguage.ARABIC -> when (style) {
+            LinoVoiceStyle.SYSTEM_DEFAULT -> "افتراضي"
+            LinoVoiceStyle.FRIENDLY_MALE -> "رجالي ودود"
+            LinoVoiceStyle.PROFESSIONAL_MALE -> "رجالي رسمي"
+            LinoVoiceStyle.NATURAL_FEMALE -> "نسائي طبيعي"
+            LinoVoiceStyle.FRIENDLY_FEMALE -> "نسائي دافئ"
+        }
+    }
     fun linoStateLabel(state: LinoState): String = when (language) {
         AppLanguage.ENGLISH -> when (state) {
             LinoState.STANDBY -> "Standby"
@@ -551,7 +595,20 @@ val EnglishStrings = AppStrings(
     linoPrivacyNote = "On-device processing preferred. Microphone indicator stays visible; no background audio is stored.",
     linoDisableListeningToggle = "Listening Master Switch",
     linoBatteryOptimized = "Battery Optimized (May Pause)",
-    linoBatteryUnrestricted = "Unrestricted"
+    linoBatteryUnrestricted = "Unrestricted",
+    themeModeSetting = "Appearance / Theme",
+    linoVoiceStyleSetting = "LINO Voice Persona & Tone",
+    linoTtsRateLabel = "Voice Speed",
+    linoTtsPitchLabel = "Voice Pitch",
+    previewVoice = "Preview Voice",
+    routinesTitle = "Smart Automation Routines",
+    createRoutine = "Save Routine",
+    runNow = "Run Now",
+    privacyCenterTitle = "Privacy & Security Center",
+    wipeAllLocalData = "Wipe All Local Logs & History",
+    companionRelayTitle = "Companion WebSocket Relay",
+    connectRelay = "Join Room",
+    sendNote = "Send Note"
 )
 
 val ArabicStrings = AppStrings(
@@ -707,7 +764,20 @@ val ArabicStrings = AppStrings(
     linoPrivacyNote = "تُفضّل المعالجة المحلية على الجهاز. مؤشر الميكروفون ظاهر دائماً ولا يتم حفظ أي تسجيلات.",
     linoDisableListeningToggle = "المفتاح الرئيسي للاستماع الصوتي",
     linoBatteryOptimized = "محسّن للبطارية (قد يتوقف)",
-    linoBatteryUnrestricted = "غير مقيد"
+    linoBatteryUnrestricted = "غير مقيد",
+    themeModeSetting = "المظهر / السمة",
+    linoVoiceStyleSetting = "نبرة وشخصية صوت LINO",
+    linoTtsRateLabel = "سرعة النطق",
+    linoTtsPitchLabel = "طبقة الصوت",
+    previewVoice = "معاينة الصوت",
+    routinesTitle = "الروتينات الذكية والأتمتة",
+    createRoutine = "حفظ الروتين",
+    runNow = "تشغيل الآن",
+    privacyCenterTitle = "مركز الخصوصية والأمان",
+    wipeAllLocalData = "مسح كافة السجلات المحلية",
+    companionRelayTitle = "خادم التوجيه Companion Relay",
+    connectRelay = "انضمام للغرفة",
+    sendNote = "إرسال رسالة"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

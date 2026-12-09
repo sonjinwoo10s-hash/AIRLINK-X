@@ -12,8 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -85,13 +87,15 @@ class CompanionRelayClient {
     }
 
     fun buildJoinPayload(room: String, secret: String): String {
-        val safeRoom = room.trim().take(64).replace("\"", "")
-        val safeSecret = secret.trim().replace("\"", "")
-        return if (safeSecret.isNotBlank()) {
-            """{"type":"join","room":"$safeRoom","secret":"$safeSecret"}"""
-        } else {
-            """{"type":"join","room":"$safeRoom"}"""
-        }
+        val safeRoom = room.trim().take(64)
+        val safeSecret = secret.trim()
+        return buildJsonObject {
+            put("type", "join")
+            put("room", safeRoom)
+            if (safeSecret.isNotBlank()) {
+                put("secret", safeSecret)
+            }
+        }.toString()
     }
 
     fun connect(serverUrl: String, roomId: String, sharedSecret: String = "") {
@@ -205,12 +209,17 @@ class CompanionRelayClient {
     fun sendRelayNote(content: String): Boolean {
         val ws = webSocket ?: return false
         if (_state.value.status != CompanionRelayStatus.JOINED || content.isBlank()) return false
-        val safeSender = "${Build.MANUFACTURER} ${Build.MODEL}".replace("\"", "")
-        val safeContent = content.trim().replace("\"", "\\\"")
-        val sent = ws.send("""{"type":"message","sender":"$safeSender","content":"$safeContent"}""")
+        val safeSender = "${Build.MANUFACTURER} ${Build.MODEL}"
+        val cleanContent = content.trim()
+        val payload = buildJsonObject {
+            put("type", "message")
+            put("sender", safeSender)
+            put("content", cleanContent)
+        }.toString()
+        val sent = ws.send(payload)
         if (sent) {
             _state.value = _state.value.copy(
-                messages = (_state.value.messages + CompanionRelayMessage("self", "Me", content.trim())).takeLast(50)
+                messages = (_state.value.messages + CompanionRelayMessage("self", "Me", cleanContent)).takeLast(50)
             )
         }
         return sent
@@ -219,9 +228,13 @@ class CompanionRelayClient {
     fun announceBrowserOffer(browserUrl: String, fileCount: Int): Boolean {
         val ws = webSocket ?: return false
         if (_state.value.status != CompanionRelayStatus.JOINED) return false
-        val safeSender = "${Build.MANUFACTURER} ${Build.MODEL}".replace("\"", "")
-        val safeUrl = browserUrl.replace("\"", "")
-        return ws.send("""{"type":"offer","sender":"$safeSender","content":"$fileCount file(s) ready at $safeUrl"}""")
+        val safeSender = "${Build.MANUFACTURER} ${Build.MODEL}"
+        val payload = buildJsonObject {
+            put("type", "offer")
+            put("sender", safeSender)
+            put("content", "$fileCount file(s) ready at $browserUrl")
+        }.toString()
+        return ws.send(payload)
     }
 
     private fun scheduleReconnect() {

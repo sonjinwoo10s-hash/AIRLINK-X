@@ -90,6 +90,48 @@ class LinoVoiceService : Service() {
     private var audioManager: AudioManager? = null
     private var powerManager: PowerManager? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
+    private var focusPausedBySystem = false
+
+    private val captureTimeoutRunnable = Runnable {
+        if (isCapturingSpeech) {
+            isCapturingSpeech = false
+            singleShotCommandMode = false
+            emitThrottledRms(assistantControllerOrNull(), 0f)
+            destroyRecognizer()
+            assistantControllerOrNull()?.onServiceStateChanged(
+                if (isBackgroundContinuous && !isPaused) LinoState.WAKE_LISTENING else LinoState.STANDBY
+            )
+            if (!isBackgroundContinuous) {
+                stopSelf()
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isBackgroundContinuous && !isPaused) {
+                    focusPausedBySystem = true
+                    isPaused = true
+                    stopCaptureLoopsOnly()
+                    assistantControllerOrNull()?.onMicrophoneConflict(true)
+                    assistantControllerOrNull()?.onServiceStateChanged(LinoState.PAUSED)
+                    updateNotification(paused = true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (focusPausedBySystem && isBackgroundContinuous) {
+                    focusPausedBySystem = false
+                    isPaused = false
+                    assistantControllerOrNull()?.onMicrophoneConflict(false)
+                    assistantControllerOrNull()?.onServiceStateChanged(LinoState.WAKE_LISTENING)
+                    updateNotification(paused = false)
+                    startLowPowerVadMonitor()
+                }
+            }
+        }
+    }
 
     private fun assistantControllerOrNull(): LinoAssistantController? =
         (application as? AirLinkApplication)?.container?.linoAssistantController
@@ -102,6 +144,7 @@ class LinoVoiceService : Service() {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         registerMicMonitor()
+        registerAudioFocusListener()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -331,7 +374,7 @@ class LinoVoiceService : Service() {
         }
     }
 
-    private fun startSpeechCaptureBurst(preferOffline: Boolean) {
+    private fun startSpeechCaptureBurst(preferOffline: Boolean, retriedOnline: Boolean = false) {
         if (isPaused || isCapturingSpeech) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             assistantControllerOrNull()?.onServiceStateChanged(
@@ -343,9 +386,11 @@ class LinoVoiceService : Service() {
 
         isCapturingSpeech = true
         destroyRecognizer()
+        mainHandler.removeCallbacks(captureTimeoutRunnable)
+        mainHandler.postDelayed(captureTimeoutRunnable, 12_000L)
 
         val recognizer = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            if (preferOffline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             } else {
                 SpeechRecognizer.createSpeechRecognizer(this)
@@ -371,8 +416,18 @@ class LinoVoiceService : Service() {
             override fun onEndOfSpeech() = Unit
 
             override fun onError(error: Int) {
+                mainHandler.removeCallbacks(captureTimeoutRunnable)
                 isCapturingSpeech = false
                 emitThrottledRms(assistantControllerOrNull(), 0f)
+                if (preferOffline && !retriedOnline && (
+                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                            error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+                        )
+                ) {
+                    mainHandler.post { startSpeechCaptureBurst(preferOffline = false, retriedOnline = true) }
+                    return
+                }
                 val transient = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                     error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
@@ -392,6 +447,7 @@ class LinoVoiceService : Service() {
             }
 
             override fun onResults(results: Bundle?) {
+                mainHandler.removeCallbacks(captureTimeoutRunnable)
                 isCapturingSpeech = false
                 emitThrottledRms(assistantControllerOrNull(), 0f)
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
@@ -403,6 +459,10 @@ class LinoVoiceService : Service() {
                         candidates = matches,
                         source = "VOICE",
                         requireWakeWordIfAmbient = requireWake
+                    )
+                } else {
+                    assistantControllerOrNull()?.onServiceStateChanged(
+                        if (isBackgroundContinuous && !isPaused) LinoState.WAKE_LISTENING else LinoState.STANDBY
                     )
                 }
 
@@ -426,7 +486,23 @@ class LinoVoiceService : Service() {
             }
         }
         runCatching { recognizer.startListening(recogIntent) }.onFailure {
+            mainHandler.removeCallbacks(captureTimeoutRunnable)
             isCapturingSpeech = false
+        }
+    }
+
+    private fun registerAudioFocusListener() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                    .build()
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
         }
     }
 

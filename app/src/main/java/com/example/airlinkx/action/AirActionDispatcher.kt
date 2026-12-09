@@ -215,7 +215,7 @@ class AirActionDispatcher(
                 rule = syntheticRule,
                 action = action,
                 gesture = GestureType.NONE,
-                phase = ActionPhase.PRIMARY
+                requiresConfirmation = false
             )
             val ok = dispatch(invocation, profileName, pointerX, pointerY, scrollMultiplier)
             if (ok) anyOk = true

@@ -56,11 +56,11 @@ fun GlassCard(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = Navy900.copy(alpha = 0.88f)
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = if (accentBorder) Cyan400.copy(alpha = 0.5f) else NavyBorder.copy(alpha = 0.7f)
+            color = if (accentBorder) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
         )
     ) {
         Column(

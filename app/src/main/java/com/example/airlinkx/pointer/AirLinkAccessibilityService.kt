@@ -3,6 +3,7 @@ package com.example.airlinkx.pointer
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 
 /**
@@ -15,9 +16,28 @@ class AirLinkAccessibilityService : AccessibilityService() {
     enum class SwipeDirection { LEFT, RIGHT, UP, DOWN }
 
     companion object {
+        private const val TAG = "AirLinkAccessibility"
+
         @Volatile
         var instance: AirLinkAccessibilityService? = null
             private set
+
+        @Volatile
+        var lastDispatchSucceeded: Boolean = true
+            private set
+
+        fun isRunning(): Boolean = instance != null
+    }
+
+    private val gestureCallback = object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) {
+            lastDispatchSucceeded = true
+        }
+
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+            lastDispatchSucceeded = false
+            Log.w(TAG, "Accessibility gesture cancelled by system or user touch")
+        }
     }
 
     override fun onServiceConnected() {
@@ -65,7 +85,7 @@ class AirLinkAccessibilityService : AccessibilityService() {
             }
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 220L)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), gestureCallback, null)
     }
 
     fun dispatchTap(normalizedX: Float, normalizedY: Float): Boolean {
@@ -74,7 +94,7 @@ class AirLinkAccessibilityService : AccessibilityService() {
         val y = (normalizedY.coerceIn(0.02f, 0.98f)) * dm.heightPixels
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), gestureCallback, null)
     }
 
     fun dispatchLongPress(normalizedX: Float, normalizedY: Float): Boolean {
@@ -83,7 +103,7 @@ class AirLinkAccessibilityService : AccessibilityService() {
         val y = (normalizedY.coerceIn(0.02f, 0.98f)) * dm.heightPixels
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 650L)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), gestureCallback, null)
     }
 
     fun dispatchDrag(
@@ -102,7 +122,7 @@ class AirLinkAccessibilityService : AccessibilityService() {
             lineTo(ex, ey)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 380L)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), gestureCallback, null)
     }
 
     fun lockDeviceIfSupported(): Boolean {

@@ -168,4 +168,53 @@ class LinoVoiceEngineUnitTest {
         )
         assertThat(laterInv).hasSize(1)
     }
+
+    @Test
+    fun `NLU resolves transfer commands, Arabic resume, and last-used app recall`() {
+        assertThat(nlu.interpret("كمل").intent).isEqualTo(LinoIntentType.MEDIA_PLAY)
+        assertThat(nlu.interpret("انقل الملف").intent).isEqualTo(LinoIntentType.START_FILE_TRANSFER)
+        assertThat(nlu.interpret("transfer file").intent).isEqualTo(LinoIntentType.START_FILE_TRANSFER)
+
+        val ctx = ConversationContext(
+            lastLaunchedTarget = "com.spotify.music",
+            lastLaunchedLabel = "Spotify"
+        )
+        val recall = nlu.interpret("open the app i was using", context = ctx)
+        assertThat(recall.intent).isEqualTo(LinoIntentType.OPEN_APP)
+        assertThat(recall.targetParameter).isEqualTo("com.spotify.music")
+
+        val styles = com.example.airlinkx.core.domain.LinoVoiceStyle.entries
+        assertThat(styles).hasSize(5)
+        assertThat(com.example.airlinkx.core.domain.LinoVoiceStyle.PROFESSIONAL_MALE.pitchMultiplier).isLessThan(1.0f)
+        assertThat(com.example.airlinkx.core.domain.LinoVoiceStyle.FRIENDLY_FEMALE.pitchMultiplier).isGreaterThan(1.0f)
+    }
+
+    @Test
+    fun `acoustic wake gate rejects steady low-frequency hum and accepts modulated speech-band signal`() {
+        val gate = LinoWakeWordDetector.AcousticWakeGate(minRmsThreshold = 0.14f, requiredConsecutiveSpeechFrames = 2)
+        // Steady 65 Hz hum
+        val hum = ShortArray(320) { i ->
+            (8_000.0 * kotlin.math.sin(2.0 * Math.PI * 65.0 * i / 16_000.0)).toInt().toShort()
+        }
+        repeat(4) {
+            val (frame, trig) = gate.evaluateFrame(hum)
+            assertThat(frame.isSpeechCandidate).isFalse()
+            assertThat(trig).isFalse()
+        }
+
+        // Modulated 600 Hz + 1450 Hz formant speech-like burst after a quiet lead-in
+        gate.reset()
+        val quiet = ShortArray(320) { 100 }
+        gate.evaluateFrame(quiet)
+        val speechBurst = ShortArray(320) { i ->
+            val v = 9_000.0 * kotlin.math.sin(2.0 * Math.PI * 580.0 * i / 16_000.0) +
+                6_000.0 * kotlin.math.sin(2.0 * Math.PI * 1450.0 * i / 16_000.0)
+            v.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        val (_, firstTrig) = gate.evaluateFrame(speechBurst)
+        assertThat(firstTrig).isFalse()
+        val (secondFrame, secondTrig) = gate.evaluateFrame(speechBurst)
+        assertThat(secondFrame.isSpeechCandidate).isTrue()
+        assertThat(secondTrig).isTrue()
+    }
 }

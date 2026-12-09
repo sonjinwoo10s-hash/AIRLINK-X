@@ -9,10 +9,29 @@ enum class AppLanguage(val code: String, val displayName: String) {
 }
 
 @Serializable
+enum class AppThemeMode {
+    SYSTEM,
+    DARK,
+    LIGHT
+}
+
+@Serializable
 enum class PowerMode {
     LOW_POWER,
     BALANCED,
     PERFORMANCE
+}
+
+@Serializable
+enum class LinoVoiceStyle(
+    val rateMultiplier: Float,
+    val pitchMultiplier: Float
+) {
+    SYSTEM_DEFAULT(1.0f, 1.0f),
+    FRIENDLY_MALE(1.02f, 0.90f),
+    PROFESSIONAL_MALE(0.95f, 0.82f),
+    NATURAL_FEMALE(1.0f, 1.10f),
+    FRIENDLY_FEMALE(1.06f, 1.18f)
 }
 
 @Serializable
@@ -354,6 +373,7 @@ data class FeatureStatusEntry(
 @Serializable
 data class UserPreferencesState(
     val language: AppLanguage = AppLanguage.ENGLISH,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val onboardingCompleted: Boolean = false,
     val activeProfileId: Long = 1L,
     val powerMode: PowerMode = PowerMode.BALANCED,
@@ -370,6 +390,7 @@ data class UserPreferencesState(
     val linoPaused: Boolean = false,
     val linoWakeWord: String = "LINO",
     val linoTtsEnabled: Boolean = true,
+    val linoVoiceStyle: LinoVoiceStyle = LinoVoiceStyle.SYSTEM_DEFAULT,
     val linoTtsVoiceName: String = "",
     val linoTtsSpeechRate: Float = 1.0f,
     val linoTtsPitch: Float = 1.0f,
@@ -489,6 +510,8 @@ data class LinoPendingConfirmation(
 data class ConversationContext(
     val lastIntent: LinoIntentType = LinoIntentType.UNKNOWN,
     val lastTargetParameter: String = "",
+    val lastLaunchedTarget: String = "",
+    val lastLaunchedLabel: String = "",
     val lastLanguageCode: String = "en",
     val awaitingFollowUpUntilMs: Long = 0L,
     val lastSpokenSummary: String = ""
@@ -514,6 +537,7 @@ data class LinoUiState(
     val onDeviceRecognizerAvailable: Boolean = false,
     val recognizerAvailable: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
+    val voiceStyle: LinoVoiceStyle = LinoVoiceStyle.SYSTEM_DEFAULT,
     val selectedVoiceName: String = "",
     val availableVoices: List<TtsVoiceInfo> = emptyList(),
     val offlineEnglishTtsAvailable: Boolean = false,

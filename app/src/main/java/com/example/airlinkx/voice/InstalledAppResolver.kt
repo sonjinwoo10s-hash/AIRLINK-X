@@ -246,6 +246,27 @@ class InstalledAppResolver(private val context: Context) {
             return ResolvedAppLaunch(fuzzyBest.packageName, fuzzyBest.label)
         }
 
+        // 5. Phonetic Arabic -> Latin consonant skeleton match against installed app labels
+        //    Enables opening arbitrary English-named apps spoken in Arabic (e.g. "ديسكورد" -> Discord, "زوم" -> Zoom)
+        val arabicSkeleton = transliterateArabicToLatinSkeleton(cleaned)
+        if (arabicSkeleton.length >= 2) {
+            val phoneticBest = installed.mapNotNull { entry ->
+                val labelSkeleton = extractLatinConsonantSkeleton(entry.normalizedLabel)
+                if (labelSkeleton.length < 2) return@mapNotNull null
+                if (labelSkeleton == arabicSkeleton || labelSkeleton.contains(arabicSkeleton) || arabicSkeleton.contains(labelSkeleton)) {
+                    entry to 0
+                } else {
+                    val dist = LinoTextNormalizer.levenshteinDistance(arabicSkeleton, labelSkeleton)
+                    val maxAllowed = if (labelSkeleton.length >= 5) 2 else 1
+                    if (dist <= maxAllowed) entry to dist else null
+                }
+            }.minByOrNull { it.second }?.first
+
+            if (phoneticBest != null) {
+                return ResolvedAppLaunch(phoneticBest.packageName, phoneticBest.label)
+            }
+        }
+
         // Fallback if known canonical target wasn't installed locally
         if (canonical != null) {
             return ResolvedAppLaunch(
@@ -255,6 +276,58 @@ class InstalledAppResolver(private val context: Context) {
         }
 
         return null
+    }
+
+    fun transliterateArabicToLatinSkeleton(text: String): String {
+        val clean = text.removePrefix("ال")
+        val sb = StringBuilder()
+        clean.forEachIndexed { idx, ch ->
+            val mapped = when (ch) {
+                'ب' -> 'b'
+                'ت', 'ط', 'ث' -> 't'
+                'ج' -> 'g'
+                'ح', 'ه' -> 'h'
+                'خ', 'ك', 'ق' -> 'k'
+                'د', 'ض' -> 'd'
+                'ذ', 'ز', 'ظ' -> 'z'
+                'ر' -> 'r'
+                'س', 'ص' -> 's'
+                'ف' -> 'f'
+                'ل' -> 'l'
+                'م' -> 'm'
+                'ن' -> 'n'
+                'و' -> if (idx == 0) 'w' else null
+                'ي' -> if (idx == 0) 'y' else null
+                'ش' -> 's'
+                in 'a'..'z' -> ch
+                else -> null
+            }
+            if (mapped != null) {
+                val c = mapped
+                if (c !in setOf('a', 'e', 'i', 'o', 'u')) {
+                    if (sb.isEmpty() || sb.last() != c) sb.append(c)
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun extractLatinConsonantSkeleton(normalizedLatin: String): String {
+        val sb = StringBuilder()
+        for (ch in normalizedLatin.lowercase()) {
+            val c = when (ch) {
+                'p' -> 'b'
+                'v' -> 'f'
+                'c', 'q' -> 'k'
+                'j' -> 'g'
+                in 'a'..'z' -> ch
+                else -> continue
+            }
+            if (c !in setOf('a', 'e', 'i', 'o', 'u')) {
+                if (sb.isEmpty() || sb.last() != c) sb.append(c)
+            }
+        }
+        return sb.toString()
     }
 
     fun sanitizeAppQuery(raw: String): String {

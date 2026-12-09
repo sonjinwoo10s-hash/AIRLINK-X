@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Size
 import androidx.camera.core.CameraSelector
@@ -71,6 +74,13 @@ class AirVisionEngine(
 
     @Volatile
     private var powerMode: PowerMode = PowerMode.BALANCED
+    private val powerManager = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    private val batteryManager = context.applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+    private var lastAdaptiveCheckMs = 0L
+    @Volatile
+    private var adaptiveThrottleActive = false
+    @Volatile
+    private var adaptiveMinIntervalMs = 50L
 
     // Reusable per-frame buffers to prevent ~72 MB/sec Bitmap GC churn
     private var reusableRgbaBitmap: Bitmap? = null
@@ -226,13 +236,38 @@ class AirVisionEngine(
         }
     }
 
+    private fun refreshAdaptiveIntervalIfNeeded(nowMs: Long): Long {
+        if (nowMs - lastAdaptiveCheckMs >= 3000L || lastAdaptiveCheckMs == 0L) {
+            lastAdaptiveCheckMs = nowMs
+            val thermalThrottled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val status = runCatching { powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE }
+                    .getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+                status >= PowerManager.THERMAL_STATUS_MODERATE
+            } else false
+
+            val batteryPct = runCatching {
+                batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
+            }.getOrDefault(100)
+            val isCharging = runCatching {
+                batteryManager?.isCharging ?: false
+            }.getOrDefault(false)
+            val lowBattery = batteryPct in 1..15 && !isCharging
+
+            adaptiveThrottleActive = powerMode == PowerMode.LOW_POWER || thermalThrottled || lowBattery
+            adaptiveMinIntervalMs = when {
+                thermalThrottled -> 125L // ~8 fps under moderate/severe thermal load
+                lowBattery -> 100L       // ~10 fps under low battery
+                powerMode == PowerMode.LOW_POWER -> 83L   // ~12 fps
+                powerMode == PowerMode.BALANCED -> 50L    // ~20 fps
+                else -> 33L                               // ~30 fps
+            }
+        }
+        return adaptiveMinIntervalMs
+    }
+
     private fun analyzeFrame(imageProxy: ImageProxy, isFrontCamera: Boolean) {
         val nowMs = SystemClock.elapsedRealtime()
-        val minIntervalMs = when (powerMode) {
-            PowerMode.LOW_POWER -> 83L   // ~12 fps
-            PowerMode.BALANCED -> 50L    // ~20 fps
-            PowerMode.PERFORMANCE -> 33L // ~30 fps
-        }
+        val minIntervalMs = refreshAdaptiveIntervalIfNeeded(nowMs)
         val landmarker = handLandmarker
         if (landmarker == null || nowMs - lastProcessedTimeMs < minIntervalMs) {
             imageProxy.close()
@@ -293,13 +328,18 @@ class AirVisionEngine(
                 }
                 val handScore = handednessCategory?.score() ?: 0.85f
 
-                val (frame, events) = temporalEngine.processLandmarks(
+                val (rawFrame, events) = temporalEngine.processLandmarks(
                     rawLandmarks = primary,
                     handedness = handedness,
                     handConfidence = handScore,
                     timestampMs = nowMs,
                     mirrorXForFrontCamera = isFrontCamera
                 )
+                val frame = if (hands.size > 1 && rawFrame.sequenceProgress.isBlank()) {
+                    rawFrame.copy(sequenceProgress = "2 hands detected")
+                } else {
+                    rawFrame
+                }
                 _latestFrame.value = frame
                 for (i in events.indices) {
                     _confirmedEvents.tryEmit(events[i])
@@ -353,6 +393,7 @@ class AirVisionEngine(
             currentGesture = gesture,
             confidence = confidence,
             handedness = handedness,
+            usingLowPowerThrottle = adaptiveThrottleActive,
             lastError = null
         )
     }

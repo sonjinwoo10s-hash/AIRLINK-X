@@ -7,12 +7,16 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.airlinkx.AirLinkApplication
+import com.example.airlinkx.action.ResolvedActionInvocation
 import com.example.airlinkx.action.WorkspaceCommand
 import com.example.airlinkx.connect.BrowserServerState
+import com.example.airlinkx.connect.CompanionRelayState
 import com.example.airlinkx.connect.IncomingTransferConsentRequest
 import com.example.airlinkx.connect.QrCodeEngine
+import com.example.airlinkx.connect.WifiDirectManager
 import com.example.airlinkx.core.domain.AirActionType
 import com.example.airlinkx.core.domain.AppLanguage
+import com.example.airlinkx.core.domain.AppThemeMode
 import com.example.airlinkx.core.domain.DeviceCapabilitiesReport
 import com.example.airlinkx.core.domain.DiscoveredPeer
 import com.example.airlinkx.core.domain.FeatureStatusEntry
@@ -21,8 +25,12 @@ import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.domain.HandTrackingFrame
 import com.example.airlinkx.core.domain.LinoActionOutcome
 import com.example.airlinkx.core.domain.LinoUiState
+import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.PairingSession
 import com.example.airlinkx.core.domain.PowerMode
+import com.example.airlinkx.core.domain.SmartRoutineConditionType
+import com.example.airlinkx.core.domain.SmartRoutineConfig
+import com.example.airlinkx.core.domain.SmartRoutineTriggerType
 import com.example.airlinkx.core.domain.TransferItem
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.TransportChannel
@@ -50,6 +58,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -121,10 +130,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emptyList()
     )
 
+    val smartRoutines: StateFlow<List<SmartRoutineConfig>> = container.smartRoutineRepository.routinesFlow.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+    val pendingRoutineConfirmation: StateFlow<SmartRoutineConfig?> = container.smartRoutineEngine.pendingConfirmation
+
     val linoState: StateFlow<LinoUiState> = container.linoAssistantController.uiState
 
     private val _linoNavigationRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val linoNavigationRequests: SharedFlow<String> = _linoNavigationRequests.asSharedFlow()
+
+    private val _shareScreenshotRequests = MutableSharedFlow<File>(extraBufferCapacity = 4)
+    val shareScreenshotRequests: SharedFlow<File> = _shareScreenshotRequests.asSharedFlow()
 
     val visionDiagnostics: StateFlow<VisionDiagnostics> = visionEngine.diagnostics
     val latestHandFrame: StateFlow<HandTrackingFrame?> = visionEngine.latestFrame
@@ -137,8 +156,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val bluetoothDevices: StateFlow<List<DiscoveredPeer>> = container.bluetoothManager.devices
     val bluetoothStatus: StateFlow<String> = container.bluetoothManager.status
     val activePairingSession: StateFlow<PairingSession?> = container.lanTransport.activeSession
-    val pendingIncomingConsent: StateFlow<IncomingTransferConsentRequest?> = container.lanTransport.pendingConsent
+    val pendingIncomingConsent: StateFlow<IncomingTransferConsentRequest?> = combine(
+        container.lanTransport.pendingConsent,
+        container.bluetoothManager.pendingConsent
+    ) { lanReq, btReq -> lanReq ?: btReq }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val browserServerState: StateFlow<BrowserServerState> = container.browserReceiverServer.state
+    val companionRelayState: StateFlow<CompanionRelayState> = container.companionRelayClient.state
     val isScreenRecording: StateFlow<Boolean> = AirScreenCaptureService.isRecording
 
     val workspaceCommands: SharedFlow<WorkspaceCommand> = dispatcher.commands
@@ -278,6 +301,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             override fun onOpenInternalRoute(routeKey: String): Boolean {
                 return _linoNavigationRequests.tryEmit(routeKey)
             }
+
+            override fun onVoicePhraseTriggered(rawTranscript: String, normalizedCommand: String) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val results = container.smartRoutineEngine.onVoicePhraseTriggered(normalizedCommand.ifBlank { rawTranscript })
+                    results.firstOrNull { it.requiresConfirmation || it.executed }?.let { res ->
+                        showBanner(res.message)
+                    }
+                }
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             profileRepo.ensureSeeded()
@@ -285,6 +317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _accessibilityEnabled.value = container.capabilityInspector.isAccessibilityServiceEnabled()
             visionEngine.modelManager.refreshStatus()
             container.lanTransport.startServerAndAdvertise()
+            container.bluetoothManager.startIncomingServer { container.lanTransport.activeSession.value }
         }
         viewModelScope.launch {
             preferences.collect { pref ->
@@ -324,12 +357,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+                withContext(Dispatchers.IO) {
+                    val routineResults = container.smartRoutineEngine.onGestureTriggered(
+                        event.gesture,
+                        event.pointerX,
+                        event.pointerY
+                    )
+                    routineResults.firstOrNull { it.executed || it.requiresConfirmation }?.let { res ->
+                        showBanner(res.message)
+                    }
+                }
             }
         }
         viewModelScope.launch {
             dispatcher.commands.collect { cmd ->
                 when (cmd) {
                     is WorkspaceCommand.RequestScreenshot -> _screenCaptureRequest.emit(ScreenCaptureIntentRequest.ForScreenshot)
+                    is WorkspaceCommand.PreviewLatestScreenshot -> {
+                        val latest = screenshots.value.firstOrNull { !it.isVideoRecording }
+                        if (latest != null) {
+                            _linoNavigationRequests.tryEmit("screen")
+                            showBanner("Previewing ${latest.fileName}")
+                        } else {
+                            showBanner("No captured screenshot available to preview")
+                        }
+                    }
+                    is WorkspaceCommand.SaveLatestScreenshot -> {
+                        val latest = screenshots.value.firstOrNull { !it.isVideoRecording }
+                        if (latest != null) {
+                            saveScreenshotToGallery(latest)
+                        } else {
+                            showBanner("No screenshot captured yet")
+                        }
+                    }
+                    is WorkspaceCommand.ShareLatestScreenshot -> {
+                        val latest = screenshots.value.firstOrNull { !it.isVideoRecording }
+                        val file = latest?.let { File(it.filePath) }?.takeIf { it.exists() }
+                        if (file != null) {
+                            _shareScreenshotRequests.emit(file)
+                        } else {
+                            showBanner("Capture a screenshot before sharing")
+                        }
+                    }
+                    is WorkspaceCommand.CancelScreenshot -> {
+                        if (isScreenRecording.value) {
+                            triggerRecordingRequest()
+                        } else {
+                            showBanner("Screenshot action canceled")
+                        }
+                    }
                     is WorkspaceCommand.MediaStateChanged -> _mediaDeckStatus.value = cmd.statusText
                     is WorkspaceCommand.GrabTransferContent -> {
                         if (_stagedFiles.value.isNotEmpty()) {
@@ -338,9 +414,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             showBanner("Select a file in File Manager first to stage for Air Transfer")
                         }
                     }
+                    is WorkspaceCommand.SelectTransferReceiver -> {
+                        _linoNavigationRequests.tryEmit("discovery")
+                        showBanner("Select a receiver device for Air Transfer")
+                    }
                     is WorkspaceCommand.StartTransfer -> sendAllStagedFiles()
                     is WorkspaceCommand.PauseTransfer -> transfers.value.firstOrNull { it.status == TransferStatus.TRANSFERRING }?.let {
                         pauseTransfer(it.id)
+                    }
+                    is WorkspaceCommand.ResumeTransfer -> transfers.value.firstOrNull {
+                        it.status == TransferStatus.PAUSED || it.status == TransferStatus.FAILED
+                    }?.let {
+                        retryOrResumeTransfer(it)
                     }
                     is WorkspaceCommand.CancelTransfer -> transfers.value.firstOrNull { it.status == TransferStatus.TRANSFERRING || it.status == TransferStatus.PAUSED }?.let {
                         cancelTransfer(it.id)
@@ -412,6 +497,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLanguage(lang: AppLanguage) = viewModelScope.launch { prefsRepo.setLanguage(lang) }
+    fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     fun completeOnboarding() = viewModelScope.launch { prefsRepo.setOnboardingCompleted(true) }
     fun setActiveProfile(id: Long) = viewModelScope.launch {
         conflictResolver.reset()
@@ -429,6 +515,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // LINO Voice Assistant Actions & Preferences
     fun setLinoWakeWord(word: String) = viewModelScope.launch { prefsRepo.setLinoWakeWord(word) }
     fun setLinoTtsEnabled(enabled: Boolean) = viewModelScope.launch { prefsRepo.setLinoTtsEnabled(enabled) }
+    fun setLinoVoiceStyle(style: LinoVoiceStyle, preview: Boolean = false) {
+        container.linoAssistantController.setVoiceStyle(style, preview)
+    }
+    fun setLinoTtsVoiceName(voiceName: String) = viewModelScope.launch { prefsRepo.setLinoTtsVoiceName(voiceName) }
+    fun setLinoTtsSpeechRate(rate: Float) = viewModelScope.launch { prefsRepo.setLinoTtsSpeechRate(rate) }
+    fun setLinoTtsPitch(pitch: Float) = viewModelScope.launch { prefsRepo.setLinoTtsPitch(pitch) }
+    fun previewLinoVoice(voiceName: String? = null) {
+        container.linoAssistantController.previewTtsVoice(voiceName)
+    }
     fun setLinoConfirmSensitive(enabled: Boolean) = viewModelScope.launch { prefsRepo.setLinoConfirmSensitive(enabled) }
     fun setLinoResumeOnBoot(enabled: Boolean) = viewModelScope.launch { prefsRepo.setLinoResumeOnBoot(enabled) }
     fun setLinoConfidenceThreshold(value: Float) = viewModelScope.launch { prefsRepo.setLinoConfidenceThreshold(value) }
@@ -453,6 +548,104 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runQuickWifiPanel() = container.linoAssistantController.processUtterance("Turn Wi-Fi on", source = "QUICK_CONTROL")
     fun runQuickCamera() = container.linoAssistantController.processUtterance("Open camera", source = "QUICK_CONTROL")
     fun runQuickLockDevice() = container.linoAssistantController.processUtterance("Lock screen", source = "QUICK_CONTROL")
+
+    fun triggerAirAction(action: AirActionType, detailLabel: String = action.name) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val activeProfileName = profiles.value.firstOrNull { it.id == preferences.value.activeProfileId }?.name ?: "Manual"
+            val rule = GestureRuleConfig(
+                gesture = GestureType.AIR_PRESS,
+                primaryAction = action,
+                customCommand = detailLabel
+            )
+            dispatcher.dispatch(
+                invocation = ResolvedActionInvocation(
+                    rule = rule,
+                    action = action,
+                    gesture = GestureType.AIR_PRESS,
+                    requiresConfirmation = false
+                ),
+                profileName = activeProfileName,
+                pointerX = pointerState.value.x,
+                pointerY = pointerState.value.y,
+                scrollMultiplier = preferences.value.scrollSensitivity
+            )
+        }
+    }
+
+    // Smart Routines Management
+    fun saveSmartRoutine(
+        name: String,
+        triggerType: SmartRoutineTriggerType,
+        triggerValue: String,
+        conditionType: SmartRoutineConditionType,
+        actionSequence: List<AirActionType>,
+        actionParameter: String = "",
+        requiresConfirmation: Boolean = false
+    ) = viewModelScope.launch(Dispatchers.IO) {
+        val cleanName = name.trim().ifBlank { "Routine ${System.currentTimeMillis() % 1000}" }
+        container.smartRoutineRepository.saveRoutine(
+            SmartRoutineConfig(
+                name = cleanName,
+                triggerType = triggerType,
+                triggerValue = triggerValue.trim(),
+                conditionType = conditionType,
+                actionSequence = actionSequence,
+                actionParameter = actionParameter.trim(),
+                requiresConfirmation = requiresConfirmation,
+                enabled = true
+            )
+        )
+        showBanner("Saved routine: $cleanName")
+    }
+
+    fun toggleSmartRoutine(id: Long, enabled: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+        container.smartRoutineRepository.setEnabled(id, enabled)
+    }
+
+    fun deleteSmartRoutine(id: Long) = viewModelScope.launch(Dispatchers.IO) {
+        container.smartRoutineRepository.deleteRoutine(id)
+    }
+
+    fun runSmartRoutineNow(routine: SmartRoutineConfig) = viewModelScope.launch(Dispatchers.IO) {
+        val result = container.smartRoutineEngine.executeRoutineNow(routine)
+        showBanner(result.message)
+    }
+
+    fun resolveRoutineConfirmation(approved: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+        container.smartRoutineEngine.resolvePendingConfirmation(approved)?.let { res ->
+            showBanner(res.message)
+        }
+    }
+
+    // Privacy & Local Data Management
+    fun clearVoiceHistory() = viewModelScope.launch(Dispatchers.IO) {
+        container.voiceCommandDao.clearAll()
+        showBanner("Voice command history cleared")
+    }
+
+    fun clearActionLogs() = viewModelScope.launch(Dispatchers.IO) {
+        container.actionLogDao.clearAll()
+        showBanner("Action logs cleared")
+    }
+
+    fun clearTransferHistory() = viewModelScope.launch(Dispatchers.IO) {
+        transferRepo.clearAll()
+        showBanner("Transfer history cleared")
+    }
+
+    fun clearAllLocalData() = viewModelScope.launch(Dispatchers.IO) {
+        container.voiceCommandDao.clearAll()
+        container.actionLogDao.clearAll()
+        transferRepo.clearAll()
+        container.screenshotDao.clearAll()
+        showBanner("All local logs & records wiped")
+    }
+
+    fun deleteHandModel() = viewModelScope.launch(Dispatchers.IO) {
+        visionEngine.stopCamera()
+        visionEngine.modelManager.deleteLocalModel()
+        showBanner("Cached hand model deleted")
+    }
 
     fun downloadHandModel() = viewModelScope.launch(Dispatchers.IO) {
         val result = visionEngine.modelManager.downloadOfficialModel()
@@ -575,6 +768,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _stagedFiles.value = (_stagedFiles.value + added).distinctBy { it.uri?.toString() ?: it.file?.absolutePath }
         if (container.browserReceiverServer.state.value.isRunning) {
             added.forEach { container.browserReceiverServer.publishStagedFile(it) }
+            val url = container.browserReceiverServer.state.value.url
+            if (url.isNotBlank()) {
+                container.companionRelayClient.announceBrowserOffer(url, _stagedFiles.value.size)
+            }
         }
         showBanner("Staged ${added.size} file(s)")
     }
@@ -594,6 +791,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _stagedFiles.value = (_stagedFiles.value + staged).distinctBy { it.uri?.toString() ?: it.file?.absolutePath }
             if (container.browserReceiverServer.state.value.isRunning) {
                 container.browserReceiverServer.publishStagedFile(staged)
+                val url = container.browserReceiverServer.state.value.url
+                if (url.isNotBlank()) {
+                    container.companionRelayClient.announceBrowserOffer(url, _stagedFiles.value.size)
+                }
             }
         }
     }
@@ -606,7 +807,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPeer(peer: DiscoveredPeer) {
         _selectedPeer.value = peer
-        viewModelScope.launch(Dispatchers.IO) { pairedRepo.saveDevice(peer) }
+        viewModelScope.launch(Dispatchers.IO) {
+            pairedRepo.saveDevice(peer)
+            val results = container.smartRoutineEngine.onDeviceConnected(peer.displayName)
+            results.firstOrNull { it.executed || it.requiresConfirmation }?.let { showBanner(it.message) }
+        }
+    }
+
+    fun connectWifiDirectPeer(peer: DiscoveredPeer) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = container.wifiDirectManager.connectToPeer(peer.hostAddress)
+            res.onSuccess { connState ->
+                val targetIp = if (!connState.isGroupOwner && !connState.groupOwnerAddress.isNullOrBlank()) {
+                    connState.groupOwnerAddress
+                } else peer.hostAddress
+                val updatedPeer = peer.copy(
+                    hostAddress = targetIp,
+                    port = WifiDirectManager.P2P_TRANSFER_PORT,
+                    isConnected = true
+                )
+                selectPeer(updatedPeer)
+                showBanner("Wi-Fi Direct connected (${connState.groupOwnerAddress ?: peer.displayName})")
+            }.onFailure { err ->
+                showBanner(err.message ?: "Wi-Fi Direct connection failed")
+            }
+        }
+    }
+
+    fun disconnectWifiDirect() {
+        container.wifiDirectManager.disconnectGroup()
+        showBanner("Wi-Fi Direct disconnected")
     }
 
     fun connectManualPeer(hostIp: String, port: Int, pinOrToken: String, name: String = "LAN Device") {
@@ -618,9 +848,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             channel = TransportChannel.LAN_TCP,
             isConnected = true
         )
-        _selectedPeer.value = peer
+        selectPeer(peer)
         viewModelScope.launch(Dispatchers.IO) {
-            pairedRepo.saveDevice(peer)
             showBanner("Paired target: ${peer.displayName} (${peer.hostAddress}:$port)")
         }
         manualTokenOverride = pinOrToken.trim()
@@ -660,19 +889,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanWifiDirectPeers() = container.wifiDirectManager.startPeerScan()
-    fun scanBluetoothDevices() = container.bluetoothManager.refreshBondedDevices()
+    fun scanBluetoothDevices() {
+        container.bluetoothManager.refreshBondedDevices(startDiscoveryScan = true)
+        container.bluetoothManager.startIncomingServer { container.lanTransport.activeSession.value }
+    }
 
     fun startBrowserReceiver() {
         viewModelScope.launch(Dispatchers.IO) {
             val ip = container.lanTransport.getLocalLanIp()
             container.browserReceiverServer.start(ip)
             _stagedFiles.value.forEach { container.browserReceiverServer.publishStagedFile(it) }
+            val url = container.browserReceiverServer.state.value.url
+            if (url.isNotBlank()) {
+                container.companionRelayClient.announceBrowserOffer(url, _stagedFiles.value.size)
+            }
             showBanner("Browser Receiver live on http://$ip")
         }
     }
 
     fun stopBrowserReceiver() {
         container.browserReceiverServer.stop()
+    }
+
+    fun connectCompanionRelay(serverUrl: String, roomId: String, sharedSecret: String) {
+        container.companionRelayClient.connect(serverUrl, roomId, sharedSecret)
+        showBanner("Connecting to Companion Relay...")
+    }
+
+    fun disconnectCompanionRelay() {
+        container.companionRelayClient.disconnect()
+        showBanner("Companion Relay disconnected")
+    }
+
+    fun sendCompanionRelayNote(content: String) {
+        if (!container.companionRelayClient.sendRelayNote(content)) {
+            showBanner("Join a Companion Relay room first")
+        }
+    }
+
+    private suspend fun dispatchSingleFileOverChannel(
+        transferId: String,
+        staged: StagedLocalFile,
+        peer: DiscoveredPeer,
+        token: String,
+        resumeOffset: Long = 0L
+    ) {
+        when (peer.channel) {
+            TransportChannel.BLUETOOTH -> {
+                container.bluetoothManager.sendFileOverRfcomm(transferId, staged, peer, token, resumeOffset)
+                    .onFailure { err -> showBanner(err.message ?: "Bluetooth transfer failed") }
+            }
+            TransportChannel.WIFI_DIRECT -> {
+                val p2pConn = container.wifiDirectManager.connectToPeer(peer.hostAddress)
+                p2pConn.onSuccess { conn ->
+                    val goIp = conn.groupOwnerAddress
+                    val targetHost = if (!conn.isGroupOwner && !goIp.isNullOrBlank()) {
+                        goIp
+                    } else if (peer.hostAddress.contains('.')) {
+                        peer.hostAddress
+                    } else ""
+                    if (targetHost.isBlank()) {
+                        showBanner("Wi-Fi Direct Group Owner active (${goIp ?: "192.168.49.1"}). Select peer IP from LAN scan or pair via QR on the receiver.")
+                    } else {
+                        val routedPeer = peer.copy(
+                            hostAddress = targetHost,
+                            port = if (peer.port > 0) peer.port else WifiDirectManager.P2P_TRANSFER_PORT
+                        )
+                        container.lanTransport.sendFile(transferId, staged, routedPeer, token, resumeOffset)
+                    }
+                }.onFailure { err ->
+                    showBanner(err.message ?: "Wi-Fi Direct peer unreachable")
+                }
+            }
+            else -> {
+                container.lanTransport.sendFile(transferId, staged, peer, token, resumeOffset)
+            }
+        }
     }
 
     fun sendAllStagedFiles() {
@@ -698,7 +990,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val transferId = UUID.randomUUID().toString()
                     stagedLookup[transferId] = staged
                     trimStagedLookupIfNeeded()
-                    container.lanTransport.sendFile(transferId, staged, peer, token)
+                    dispatchSingleFileOverChannel(transferId, staged, peer, token)
                 }
             } finally {
                 AirTransferForegroundService.stop(getApplication())
@@ -706,8 +998,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun pauseTransfer(id: String) = container.lanTransport.pauseTransfer(id)
-    fun cancelTransfer(id: String) = container.lanTransport.cancelTransfer(id)
+    fun pauseTransfer(id: String) {
+        container.lanTransport.pauseTransfer(id)
+        container.bluetoothManager.pauseTransfer(id)
+    }
+
+    fun cancelTransfer(id: String) {
+        container.lanTransport.cancelTransfer(id)
+        container.bluetoothManager.cancelTransfer(id)
+    }
 
     fun retryOrResumeTransfer(item: TransferItem) {
         val staged = stagedLookup[item.id] ?: run {
@@ -723,11 +1022,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         val token = manualTokenOverride ?: container.lanTransport.activeSession.value?.token.orEmpty()
         viewModelScope.launch(Dispatchers.IO) {
-            container.lanTransport.sendFile(item.id, staged, peer, token, resumeOffset = item.bytesTransferred)
+            dispatchSingleFileOverChannel(item.id, staged, peer, token, resumeOffset = item.bytesTransferred)
         }
     }
 
-    fun resolveIncomingConsent(approved: Boolean) = container.lanTransport.resolveConsent(approved)
+    fun resolveIncomingConsent(approved: Boolean) {
+        if (container.lanTransport.pendingConsent.value != null) {
+            container.lanTransport.resolveConsent(approved)
+        } else if (container.bluetoothManager.pendingConsent.value != null) {
+            container.bluetoothManager.resolveConsent(approved)
+        }
+    }
 
     fun setDeviceTrusted(id: String, trusted: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         pairedRepo.setTrusted(id, trusted)
@@ -759,7 +1064,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         visionEngine.stopCamera()
         container.lanTransport.stopDiscovery()
         container.browserReceiverServer.stop()
+        container.companionRelayClient.disconnect()
         container.wifiDirectManager.release()
+        container.bluetoothManager.release()
         super.onCleared()
     }
 }

@@ -349,4 +349,153 @@ class AirLinkRobolectricIntegrationTest {
         composeRule.onNodeWithTag("perm_listening_master_switch").performScrollTo().assertIsDisplayed().performClick()
         assertThat(masterToggled).isTrue()
     }
+
+    @Test
+    fun `smart routine repository CRUD and voice-gesture triggers work with confirmation and privacy wipe`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, AirLinkDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        db = database
+
+        val routineRepo = com.example.airlinkx.data.db.SmartRoutineRepository(database.smartRoutineDao())
+        val id = routineRepo.saveRoutine(
+            com.example.airlinkx.core.domain.SmartRoutineConfig(
+                name = "Grabshot Routine",
+                triggerType = com.example.airlinkx.core.domain.SmartRoutineTriggerType.GESTURE,
+                triggerValue = com.example.airlinkx.core.domain.GestureType.CLOSED_FIST.name,
+                conditionType = com.example.airlinkx.core.domain.SmartRoutineConditionType.NONE,
+                actionSequence = listOf(com.example.airlinkx.core.domain.AirActionType.SCREEN_PREVIEW),
+                requiresConfirmation = true
+            )
+        )
+        assertThat(id).isGreaterThan(0L)
+        assertThat(routineRepo.routinesFlow.first()).hasSize(1)
+
+        val dispatcher = com.example.airlinkx.action.AirActionDispatcher(
+            context,
+            database.actionLogDao()
+        )
+        val engine = com.example.airlinkx.action.SmartRoutineEngine(context, routineRepo, dispatcher)
+        assertThat(engine.isConditionSatisfied(com.example.airlinkx.core.domain.SmartRoutineConditionType.TIME_DAYTIME, hourOfDay = 12)).isTrue()
+        assertThat(engine.isConditionSatisfied(com.example.airlinkx.core.domain.SmartRoutineConditionType.TIME_NIGHTTIME, hourOfDay = 12)).isFalse()
+
+        val res = engine.onGestureTriggered(com.example.airlinkx.core.domain.GestureType.CLOSED_FIST, 0.5f, 0.5f)
+        assertThat(res).hasSize(1)
+        assertThat(res.first().requiresConfirmation).isTrue()
+        assertThat(engine.pendingConfirmation.value?.name).isEqualTo("Grabshot Routine")
+
+        val resolved = engine.resolvePendingConfirmation(true)
+        assertThat(resolved?.executed).isTrue()
+
+        database.voiceCommandDao().insert(
+            com.example.airlinkx.data.db.VoiceCommandEntity(
+                transcript = "test",
+                normalizedCommand = "test",
+                intent = "WIFI_ON",
+                source = "TEXT",
+                languageCode = "en",
+                confidence = 0.9f,
+                succeeded = true,
+                resultMessage = "OK"
+            )
+        )
+        database.voiceCommandDao().clearAll()
+        database.actionLogDao().clearAll()
+        assertThat(database.voiceCommandDao().observeVoiceCommands().first()).isEmpty()
+        assertThat(database.actionLogDao().observeLogs().first()).isEmpty()
+    }
+
+    @Test
+    fun `installed app resolver transliterates Arabic phonetic queries to Latin skeletons`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val resolver = com.example.airlinkx.voice.InstalledAppResolver(context)
+        assertThat(resolver.transliterateArabicToLatinSkeleton("ديسكورد")).isEqualTo("dskrd")
+        assertThat(resolver.transliterateArabicToLatinSkeleton("زوم")).isEqualTo("zm")
+    }
+
+    @Test
+    fun `settings light theme, voice style, smart routines, and privacy center UIs render and handle actions`() {
+        var selectedTheme = com.example.airlinkx.core.domain.AppThemeMode.DARK
+        var selectedStyle = com.example.airlinkx.core.domain.LinoVoiceStyle.SYSTEM_DEFAULT
+        var wipeTriggered = false
+        composeRule.setContent {
+            AirLinkXTheme(darkTheme = false, isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    SettingsScreen(
+                        prefs = UserPreferencesState(themeMode = selectedTheme, linoVoiceStyle = selectedStyle),
+                        accessibilityEnabled = false,
+                        onSetLanguage = {},
+                        onSetPowerMode = {},
+                        onSetSensitivity = {},
+                        onSetCooldown = {},
+                        onSetScrollSensitivity = {},
+                        onSetPointerSpeed = {},
+                        onSetDiagnosticOverlay = {},
+                        onSetShowAirPointer = {},
+                        onSetAutoAcceptTrusted = {},
+                        onSetThemeMode = { selectedTheme = it },
+                        onSetLinoVoiceStyle = { selectedStyle = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("theme_mode_LIGHT").performScrollTo().performClick()
+        composeRule.onNodeWithTag("voice_style_FRIENDLY_FEMALE").performScrollTo().performClick()
+        assertThat(selectedTheme).isEqualTo(com.example.airlinkx.core.domain.AppThemeMode.LIGHT)
+        assertThat(selectedStyle).isEqualTo(com.example.airlinkx.core.domain.LinoVoiceStyle.FRIENDLY_FEMALE)
+    }
+
+    @Test
+    fun `privacy security screen triggers local wipe`() {
+        var wipedAll = false
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    com.example.airlinkx.ui.screens.PrivacySecurityScreen(
+                        accessibilityEnabled = false,
+                        voiceCount = 4,
+                        actionCount = 3,
+                        transferCount = 2,
+                        screenshotCount = 1,
+                        modelReady = false,
+                        onClearVoice = {},
+                        onClearActions = {},
+                        onClearTransfers = {},
+                        onClearAll = { wipedAll = true },
+                        onDeleteHandModel = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wipe_all_data_btn").performScrollTo().performClick()
+        assertThat(wipedAll).isTrue()
+    }
+
+    @Test
+    fun `smart routines screen triggers one-tap preset`() {
+        var presetSaved = false
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    com.example.airlinkx.ui.screens.SmartRoutinesScreen(
+                        routines = emptyList(),
+                        pendingConfirmation = null,
+                        onSaveRoutine = { name, _, _, _, _, _, _ ->
+                            if (name == "Quiet Study Pause") presetSaved = true
+                        },
+                        onToggleRoutine = { _, _ -> },
+                        onDeleteRoutine = {},
+                        onRunNow = {},
+                        onResolveConfirmation = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("routine_preset_quiet").performScrollTo().performClick()
+        assertThat(presetSaved).isTrue()
+    }
 }

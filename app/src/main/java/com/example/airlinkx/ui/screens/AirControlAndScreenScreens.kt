@@ -111,6 +111,8 @@ fun AirControlScreen(
     val scope = rememberCoroutineScope()
     var activePage by remember { mutableIntStateOf(1) }
     var targetClickCount by remember { mutableIntStateOf(0) }
+    var longPressCount by remember { mutableIntStateOf(0) }
+    var pointerInteractionStatus by remember { mutableStateOf("Pinch to click • Hold to long-press / drag") }
 
     LaunchedEffect(workspaceCommands) {
         workspaceCommands.collect { cmd ->
@@ -125,6 +127,14 @@ fun AirControlScreen(
                 }
                 is WorkspaceCommand.PointerClick -> {
                     targetClickCount++
+                    pointerInteractionStatus = "Pinch click at (${(cmd.x * 100).toInt()}%, ${(cmd.y * 100).toInt()}%)"
+                }
+                is WorkspaceCommand.PointerLongPress -> {
+                    longPressCount++
+                    pointerInteractionStatus = "Long press #$longPressCount at (${(cmd.x * 100).toInt()}%, ${(cmd.y * 100).toInt()}%)"
+                }
+                is WorkspaceCommand.PointerDrag -> {
+                    pointerInteractionStatus = "Drag update → (${(cmd.x * 100).toInt()}%, ${(cmd.y * 100).toInt()}%)"
                 }
                 else -> Unit
             }
@@ -193,9 +203,14 @@ fun AirControlScreen(
                         Text("Air Pointer Target & Page Deck", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Cursor: (${(pointerState.x * 100).toInt()}%, ${(pointerState.y * 100).toInt()}%) • Page $activePage/10 • Pinch Clicks: $targetClickCount",
+                            text = "Cursor: (${(pointerState.x * 100).toInt()}%, ${(pointerState.y * 100).toInt()}%) • Page $activePage/10 • Clicks: $targetClickCount • Holds: $longPressCount",
                             style = MaterialTheme.typography.labelSmall,
                             color = Cyan400
+                        )
+                        Text(
+                            text = pointerInteractionStatus,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,7 +238,7 @@ fun AirControlScreen(
                             .fillMaxWidth()
                             .height(280.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Navy950)
+                            .background(MaterialTheme.colorScheme.background)
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -232,7 +247,7 @@ fun AirControlScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Navy850)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {

@@ -2,10 +2,12 @@ package com.example.airlinkx.ui.navigation
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Security
@@ -58,6 +62,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +76,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -80,10 +88,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.airlinkx.action.WorkspaceCommand
 import com.example.airlinkx.core.domain.AppLanguage
-import com.example.airlinkx.core.domain.GestureType
+import com.example.airlinkx.core.domain.AppThemeMode
 import com.example.airlinkx.core.domain.UserPreferencesState
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.core.i18n.stringsFor
+import com.example.airlinkx.screen.ScreenshotEditor
 import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.SectionHeader
 import com.example.airlinkx.ui.screens.AboutScreen
@@ -99,17 +108,18 @@ import com.example.airlinkx.ui.screens.HistoryScreen
 import com.example.airlinkx.ui.screens.LiveGestureStudioScreen
 import com.example.airlinkx.ui.screens.OnboardingScreen
 import com.example.airlinkx.ui.screens.PermissionsSetupScreen
+import com.example.airlinkx.ui.screens.PrivacySecurityScreen
 import com.example.airlinkx.ui.screens.ProfilesScreen
 import com.example.airlinkx.ui.screens.QrPairingScreen
 import com.example.airlinkx.ui.screens.ScreenshotWorkspaceScreen
 import com.example.airlinkx.ui.screens.SettingsScreen
+import com.example.airlinkx.ui.screens.SmartRoutinesScreen
 import com.example.airlinkx.ui.screens.TransferCenterScreen
 import com.example.airlinkx.ui.viewmodel.MainViewModel
 import com.example.airlinkx.ui.viewmodel.ScreenCaptureIntentRequest
+import com.example.airlinkx.vision.HandLandmarkerModelManager
 import com.example.ui.theme.AirLinkXTheme
 import com.example.ui.theme.Cyan400
-import com.example.ui.theme.Navy900
-import com.example.ui.theme.Navy950
 import kotlinx.serialization.Serializable
 
 sealed interface AirRoute {
@@ -126,6 +136,8 @@ sealed interface AirRoute {
     @Serializable data object QrPairing : AirRoute
     @Serializable data object ConnectedDevices : AirRoute
     @Serializable data object BrowserReceiver : AirRoute
+    @Serializable data object SmartRoutines : AirRoute
+    @Serializable data object PrivacyCenter : AirRoute
     @Serializable data object History : AirRoute
     @Serializable data object Profiles : AirRoute
     @Serializable data object Settings : AirRoute
@@ -151,7 +163,18 @@ fun AirLinkXRoot(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var pendingForRecording by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshCapabilities()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -171,6 +194,17 @@ fun AirLinkXRoot(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.shareScreenshotRequests.collect { file ->
+            runCatching {
+                val shareIntent = ScreenshotEditor.createShareIntent(context, file, "image/png")
+                context.startActivity(Intent.createChooser(shareIntent, strings.share).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { err ->
+                viewModel.showBanner(err.message ?: "Unable to share screenshot")
+            }
+        }
+    }
+
     LaunchedEffect(toastBanner) {
         toastBanner?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -178,7 +212,13 @@ fun AirLinkXRoot(
         }
     }
 
-    AirLinkXTheme(isArabic = isArabic) {
+    val darkTheme = when (prefs.themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    AirLinkXTheme(darkTheme = darkTheme, isArabic = isArabic) {
         CompositionLocalProvider(
             LocalAppStrings provides strings,
             LocalLayoutDirection provides layoutDirection
@@ -210,6 +250,8 @@ fun AirLinkXRoot(
                     "qr_pairing" -> AirRoute.QrPairing
                     "connected" -> AirRoute.ConnectedDevices
                     "browser_receiver" -> AirRoute.BrowserReceiver
+                    "routines" -> AirRoute.SmartRoutines
+                    "privacy" -> AirRoute.PrivacyCenter
                     "history" -> AirRoute.History
                     "profiles" -> AirRoute.Profiles
                     "settings" -> AirRoute.Settings
@@ -244,7 +286,7 @@ fun AirLinkXRoot(
             val useRail = widthSizeClass != WindowWidthSizeClass.Compact
 
             Scaffold(
-                containerColor = Navy950,
+                containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
@@ -252,8 +294,8 @@ fun AirLinkXRoot(
                         val canPop = navController.previousBackStackEntry != null &&
                             topLevelItems.none { currentDest?.hasRoute(it.first::class) == true }
                         TopAppBar(
-                            title = { Text(strings.appBrand, color = Cyan400) },
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy900),
+                            title = { Text(strings.appBrand, color = MaterialTheme.colorScheme.primary) },
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                             navigationIcon = {
                                 if (canPop) {
                                     IconButton(onClick = { navController.popBackStack() }) {
@@ -266,7 +308,7 @@ fun AirLinkXRoot(
                 },
                 bottomBar = {
                     if (showChrome && !useRail) {
-                        NavigationBar(containerColor = Navy900) {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                             topLevelItems.forEach { (route, label, icon) ->
                                 val selected = currentDest?.hasRoute(route::class) == true
                                 NavigationBarItem(
@@ -294,7 +336,7 @@ fun AirLinkXRoot(
                 ) {
                     if (showChrome && useRail) {
                         NavigationRail(
-                            containerColor = Navy900,
+                            containerColor = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             topLevelItems.forEach { (route, label, icon) ->
@@ -434,7 +476,9 @@ fun AirLinkXRoot(
                                     onScanWifiDirect = viewModel::scanWifiDirectPeers,
                                     onScanBluetooth = viewModel::scanBluetoothDevices,
                                     onSelectPeer = viewModel::selectPeer,
-                                    onManualConnect = viewModel::connectManualPeer
+                                    onManualConnect = viewModel::connectManualPeer,
+                                    onConnectWifiDirect = viewModel::connectWifiDirectPeer,
+                                    onDisconnectWifiDirect = viewModel::disconnectWifiDirect
                                 )
                             }
                             composable<AirRoute.QrPairing> {
@@ -459,10 +503,49 @@ fun AirLinkXRoot(
                             }
                             composable<AirRoute.BrowserReceiver> {
                                 val browserState by viewModel.browserServerState.collectAsStateWithLifecycle()
+                                val relayState by viewModel.companionRelayState.collectAsStateWithLifecycle()
                                 BrowserReceiverSetupScreen(
                                     serverState = browserState,
                                     onStartServer = viewModel::startBrowserReceiver,
-                                    onStopServer = viewModel::stopBrowserReceiver
+                                    onStopServer = viewModel::stopBrowserReceiver,
+                                    relayState = relayState,
+                                    onConnectRelay = viewModel::connectCompanionRelay,
+                                    onDisconnectRelay = viewModel::disconnectCompanionRelay,
+                                    onSendRelayNote = viewModel::sendCompanionRelayNote
+                                )
+                            }
+                            composable<AirRoute.SmartRoutines> {
+                                val routines by viewModel.smartRoutines.collectAsStateWithLifecycle()
+                                val pendingConfirm by viewModel.pendingRoutineConfirmation.collectAsStateWithLifecycle()
+                                SmartRoutinesScreen(
+                                    routines = routines,
+                                    pendingConfirmation = pendingConfirm,
+                                    onSaveRoutine = viewModel::saveSmartRoutine,
+                                    onToggleRoutine = viewModel::toggleSmartRoutine,
+                                    onDeleteRoutine = viewModel::deleteSmartRoutine,
+                                    onRunNow = viewModel::runSmartRoutineNow,
+                                    onResolveConfirmation = viewModel::resolveRoutineConfirmation
+                                )
+                            }
+                            composable<AirRoute.PrivacyCenter> {
+                                val accessibilityEnabled by viewModel.accessibilityEnabled.collectAsStateWithLifecycle()
+                                val voiceCommands by viewModel.voiceCommands.collectAsStateWithLifecycle()
+                                val actionLogs by viewModel.actionLogs.collectAsStateWithLifecycle()
+                                val transfers by viewModel.transfers.collectAsStateWithLifecycle()
+                                val screenshots by viewModel.screenshots.collectAsStateWithLifecycle()
+                                val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+                                PrivacySecurityScreen(
+                                    accessibilityEnabled = accessibilityEnabled,
+                                    voiceCount = voiceCommands.size,
+                                    actionCount = actionLogs.size,
+                                    transferCount = transfers.size,
+                                    screenshotCount = screenshots.size,
+                                    modelReady = modelState is HandLandmarkerModelManager.ModelState.Ready,
+                                    onClearVoice = viewModel::clearVoiceHistory,
+                                    onClearActions = viewModel::clearActionLogs,
+                                    onClearTransfers = viewModel::clearTransferHistory,
+                                    onClearAll = viewModel::clearAllLocalData,
+                                    onDeleteHandModel = viewModel::deleteHandModel
                                 )
                             }
                             composable<AirRoute.History> {
@@ -485,6 +568,7 @@ fun AirLinkXRoot(
                             }
                             composable<AirRoute.Settings> {
                                 val accessibilityEnabled by viewModel.accessibilityEnabled.collectAsStateWithLifecycle()
+                                val linoState by viewModel.linoState.collectAsStateWithLifecycle()
                                 SettingsScreen(
                                     prefs = prefs,
                                     accessibilityEnabled = accessibilityEnabled,
@@ -502,7 +586,15 @@ fun AirLinkXRoot(
                                     onSetLinoTtsEnabled = viewModel::setLinoTtsEnabled,
                                     onSetLinoConfirmSensitive = viewModel::setLinoConfirmSensitive,
                                     onSetLinoResumeOnBoot = viewModel::setLinoResumeOnBoot,
-                                    onSetLinoConfidenceThreshold = viewModel::setLinoConfidenceThreshold
+                                    onSetLinoConfidenceThreshold = viewModel::setLinoConfidenceThreshold,
+                                    onSetThemeMode = viewModel::setThemeMode,
+                                    linoUiState = linoState,
+                                    onSetLinoVoiceStyle = { style -> viewModel.setLinoVoiceStyle(style, preview = false) },
+                                    onSetLinoTtsVoiceName = viewModel::setLinoTtsVoiceName,
+                                    onSetLinoTtsSpeechRate = viewModel::setLinoTtsSpeechRate,
+                                    onSetLinoTtsPitch = viewModel::setLinoTtsPitch,
+                                    onPreviewLinoVoice = { viewModel.previewLinoVoice(null) },
+                                    onOpenPrivacyCenter = { navigateRoute("privacy") }
                                 )
                             }
                             composable<AirRoute.Diagnostics> {
@@ -544,6 +636,8 @@ private fun DashboardRoute(
     val browserState by viewModel.browserServerState.collectAsStateWithLifecycle()
     val linoState by viewModel.linoState.collectAsStateWithLifecycle()
     val voiceCommands by viewModel.voiceCommands.collectAsStateWithLifecycle()
+    val smartRoutines by viewModel.smartRoutines.collectAsStateWithLifecycle()
+    val pendingRoutine by viewModel.pendingRoutineConfirmation.collectAsStateWithLifecycle()
     val activeProfile = remember(profiles, prefs.activeProfileId) {
         profiles.firstOrNull { it.id == prefs.activeProfileId }
     }
@@ -579,7 +673,12 @@ private fun DashboardRoute(
         onQuickWifiPanel = viewModel::runQuickWifiPanel,
         onQuickCamera = viewModel::runQuickCamera,
         onQuickLock = viewModel::runQuickLockDevice,
-        onQuickScreenshot = viewModel::triggerScreenshotRequest
+        onQuickScreenshot = viewModel::triggerScreenshotRequest,
+        smartRoutines = smartRoutines,
+        pendingRoutine = pendingRoutine,
+        onResolveRoutineConfirm = viewModel::resolveRoutineConfirmation,
+        onSelectVoiceStyle = { style -> viewModel.setLinoVoiceStyle(style, preview = false) },
+        onPreviewVoice = { viewModel.previewLinoVoice(null) }
     )
 }
 
@@ -617,11 +716,7 @@ private fun AirControlRoute(viewModel: MainViewModel) {
         onCalibratePointer = viewModel::calibratePointerCenter,
         onTriggerGrabshot = viewModel::triggerScreenshotRequest,
         onManualMediaAction = { action, label ->
-            viewModel.logCustomTestAction(
-                GestureType.AIR_PRESS,
-                action,
-                "Manual trigger: $label"
-            )
+            viewModel.triggerAirAction(action, "Manual trigger: $label")
         }
     )
 }
@@ -630,6 +725,7 @@ private fun AirControlRoute(viewModel: MainViewModel) {
 private fun MoreHubScreen(onNavigate: (String) -> Unit) {
     val s = LocalAppStrings.current
     val entries: List<Triple<String, String, ImageVector>> = listOf(
+        Triple("routines", s.routinesTitle, Icons.Default.AutoAwesome),
         Triple("gesture_config", s.gestureConfigTitle, Icons.Default.Tune),
         Triple("files", s.fileManagerTitle, Icons.Default.FolderOpen),
         Triple("qr_pairing", s.qrPairingTitle, Icons.Default.QrCode2),
@@ -637,6 +733,7 @@ private fun MoreHubScreen(onNavigate: (String) -> Unit) {
         Triple("browser_receiver", s.browserReceiverTitle, Icons.Default.Language),
         Triple("profiles", s.profilesTitle, Icons.Default.Layers),
         Triple("history", s.historyTitle, Icons.Default.History),
+        Triple("privacy", s.privacyCenterTitle, Icons.Default.PrivacyTip),
         Triple("permissions", s.permissionsTitle, Icons.Default.Security),
         Triple("settings", s.settingsTitle, Icons.Default.Settings),
         Triple("diagnostics", s.diagnosticsTitle, Icons.Default.Memory),

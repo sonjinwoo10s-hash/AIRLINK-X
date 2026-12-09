@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.airlinkx.core.domain.AppLanguage
+import com.example.airlinkx.core.domain.AppThemeMode
+import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.PowerMode
 import com.example.airlinkx.core.domain.UserPreferencesState
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +24,7 @@ class PreferencesRepository(private val context: Context) {
 
     private object Keys {
         val LANGUAGE = stringPreferencesKey("language")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val ACTIVE_PROFILE_ID = longPreferencesKey("active_profile_id")
         val POWER_MODE = stringPreferencesKey("power_mode")
@@ -38,6 +41,7 @@ class PreferencesRepository(private val context: Context) {
         val LINO_PAUSED = booleanPreferencesKey("lino_paused")
         val LINO_WAKE_WORD = stringPreferencesKey("lino_wake_word")
         val LINO_TTS_ENABLED = booleanPreferencesKey("lino_tts_enabled")
+        val LINO_VOICE_STYLE = stringPreferencesKey("lino_voice_style")
         val LINO_TTS_VOICE_NAME = stringPreferencesKey("lino_tts_voice_name")
         val LINO_TTS_SPEECH_RATE = floatPreferencesKey("lino_tts_speech_rate")
         val LINO_TTS_PITCH = floatPreferencesKey("lino_tts_pitch")
@@ -54,8 +58,16 @@ class PreferencesRepository(private val context: Context) {
             runCatching { PowerMode.valueOf(name) }.getOrNull()
         } ?: PowerMode.BALANCED
 
+        val theme = prefs[Keys.THEME_MODE]?.let { name ->
+            runCatching { AppThemeMode.valueOf(name) }.getOrNull()
+        } ?: AppThemeMode.DARK
+        val voiceStyle = prefs[Keys.LINO_VOICE_STYLE]?.let { name ->
+            runCatching { LinoVoiceStyle.valueOf(name) }.getOrNull()
+        } ?: LinoVoiceStyle.SYSTEM_DEFAULT
+
         UserPreferencesState(
             language = lang,
+            themeMode = theme,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L,
             powerMode = power,
@@ -72,6 +84,7 @@ class PreferencesRepository(private val context: Context) {
             linoPaused = prefs[Keys.LINO_PAUSED] ?: false,
             linoWakeWord = prefs[Keys.LINO_WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "LINO",
             linoTtsEnabled = prefs[Keys.LINO_TTS_ENABLED] ?: true,
+            linoVoiceStyle = voiceStyle,
             linoTtsVoiceName = prefs[Keys.LINO_TTS_VOICE_NAME] ?: "",
             linoTtsSpeechRate = prefs[Keys.LINO_TTS_SPEECH_RATE] ?: 1.0f,
             linoTtsPitch = prefs[Keys.LINO_TTS_PITCH] ?: 1.0f,
@@ -83,6 +96,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLanguage(language: AppLanguage) {
         context.airLinkDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.airLinkDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -143,6 +160,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLinoTtsEnabled(enabled: Boolean) {
         context.airLinkDataStore.edit { it[Keys.LINO_TTS_ENABLED] = enabled }
+    }
+
+    suspend fun setLinoVoiceStyle(style: LinoVoiceStyle) {
+        context.airLinkDataStore.edit { it[Keys.LINO_VOICE_STYLE] = style.name }
     }
 
     suspend fun setLinoTtsVoiceName(voiceName: String) {

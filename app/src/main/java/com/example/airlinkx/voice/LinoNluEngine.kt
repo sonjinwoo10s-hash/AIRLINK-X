@@ -124,6 +124,34 @@ class LinoNluEngine(
             interpretFollowUp(rawTranscript, commandText, lang, context)?.let { return it }
         }
 
+        // Reopen last launched app ("open the app i was using", "افتح التطبيق اللي كنت بستخدمه")
+        if (containsAny(commandText, listOf(
+                "open the app i was using", "reopen last app", "last app", "previous app",
+                "افتح التطبيق اللي كنت بستخدمه", "افتح التطبيق السابق", "ارجع للتطبيق السابق", "التطبيق الي كنت فاتحه"
+            ))
+        ) {
+            if (context.lastLaunchedTarget.isNotBlank()) {
+                return buildResult(
+                    rawTranscript,
+                    commandText,
+                    LinoIntentType.OPEN_APP,
+                    0.91f,
+                    lang,
+                    targetParameter = context.lastLaunchedTarget
+                ).copy(isFollowUp = true)
+            }
+            return LinoCommandInterpretation(
+                rawTranscript = rawTranscript,
+                normalizedText = commandText,
+                intent = LinoIntentType.OPEN_APP,
+                confidence = 0.62f,
+                languageCode = lang,
+                needsClarification = true,
+                clarificationQuestionEn = "Which app would you like me to reopen?",
+                clarificationQuestionAr = "ما اسم التطبيق الذي كنت تستخدمه وتريد فتحه؟"
+            )
+        }
+
         val matched = matchCoreIntent(rawTranscript, commandText, lang)
 
         if (matched.intent == LinoIntentType.UNKNOWN || matched.confidence < confidenceThreshold) {
@@ -302,8 +330,8 @@ class LinoNluEngine(
 
         // 5. File transfer start
         if (containsAny(cmd, listOf(
-                "start file transfer", "file transfer", "air transfer", "send staged", "transfer files",
-                "ابدا النقل", "بدء النقل", "نقل الملفات", "انقل الملفات", "شغل النقل", "نقل هوائي"
+                "start file transfer", "file transfer", "transfer file", "air transfer", "send staged", "transfer files",
+                "ابدا النقل", "بدء النقل", "نقل الملفات", "انقل الملفات", "انقل الملف", "شغل النقل", "نقل هوائي"
             ))
         ) {
             return buildResult(rawTranscript, cmd, LinoIntentType.START_FILE_TRANSFER, 0.93f, lang, requiresConfirmation = true)
@@ -328,7 +356,7 @@ class LinoNluEngine(
         }
         if (containsAny(cmd, listOf(
                 "play the video", "play video", "play music", "resume video", "resume playback",
-                "شغل الفيديو", "شغل المقطع", "كمل الفيديو", "تشغيل الوسائط", "استئناف التشغيل"
+                "شغل الفيديو", "شغل المقطع", "كمل الفيديو", "كمل", "تشغيل الوسائط", "استئناف التشغيل"
             ))
         ) {
             return buildResult(rawTranscript, cmd, LinoIntentType.MEDIA_PLAY, 0.92f, lang)

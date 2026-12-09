@@ -84,4 +84,29 @@ class SecurityAndTransferUnitTest {
         assertThat(decoded.port).isEqualTo(5544)
         assertThat(decoded.token).isEqualTo(session.token)
     }
+
+    @Test
+    fun `companion relay client normalizes urls, builds safe json join payloads, and handles server states`() {
+        val client = com.example.airlinkx.connect.CompanionRelayClient()
+        assertThat(client.normalizeWebSocketUrl("https://relay.example.com/")).isEqualTo("wss://relay.example.com")
+        assertThat(client.normalizeWebSocketUrl("http://192.168.1.50:8080")).isEqualTo("ws://192.168.1.50:8080")
+        assertThat(client.normalizeWebSocketUrl("192.168.1.50:8080")).isEqualTo("ws://192.168.1.50:8080")
+
+        val joinJson = client.buildJoinPayload("room-\"alpha\"", "sec\\ret")
+        assertThat(joinJson).contains("\"type\":\"join\"")
+        assertThat(joinJson).contains("\\\"alpha\\\"")
+        assertThat(joinJson).contains("sec\\\\ret")
+
+        client.handleIncomingJson("""{"type":"joined","room":"airlink-room-1","peerCount":2}""")
+        assertThat(client.state.value.status).isEqualTo(com.example.airlinkx.connect.CompanionRelayStatus.JOINED)
+        assertThat(client.state.value.peerCount).isEqualTo(2)
+
+        client.handleIncomingJson("""{"type":"message","sender":"MatePad","content":"Ready"}""")
+        assertThat(client.state.value.messages).hasSize(1)
+        assertThat(client.state.value.messages.first().content).isEqualTo("Ready")
+
+        client.handleIncomingJson("""{"type":"error","code":"UNAUTHORIZED","message":"Bad secret"}""")
+        assertThat(client.state.value.status).isEqualTo(com.example.airlinkx.connect.CompanionRelayStatus.ERROR)
+        assertThat(client.state.value.lastError).isEqualTo("Bad secret")
+    }
 }

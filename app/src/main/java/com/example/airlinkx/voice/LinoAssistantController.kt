@@ -19,6 +19,7 @@ import com.example.airlinkx.core.domain.LinoIntentType
 import com.example.airlinkx.core.domain.LinoPendingConfirmation
 import com.example.airlinkx.core.domain.LinoState
 import com.example.airlinkx.core.domain.LinoUiState
+import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.UserPreferencesState
 import com.example.airlinkx.core.settings.PreferencesRepository
 import com.example.airlinkx.data.db.VoiceCommandDao
@@ -58,6 +59,7 @@ class LinoAssistantController(
         fun onSendLatestToDeviceTarget(targetKeyword: String): LinoActionOutcome
         fun onStartTransferWorkflow(): LinoActionOutcome
         fun onOpenInternalRoute(routeKey: String): Boolean
+        fun onVoicePhraseTriggered(rawTranscript: String, normalizedCommand: String) = Unit
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -99,6 +101,7 @@ class LinoAssistantController(
         scope.launch {
             prefsRepo.preferencesFlow.collect { prefs ->
                 currentPrefs = prefs
+                ttsManager.setVoiceStyle(prefs.linoVoiceStyle)
                 ttsManager.setVoiceByName(prefs.linoTtsVoiceName)
                 ttsManager.setSpeechRate(prefs.linoTtsSpeechRate)
                 ttsManager.setPitch(prefs.linoTtsPitch)
@@ -118,6 +121,7 @@ class LinoAssistantController(
                         wakeWord = prefs.linoWakeWord,
                         backgroundEnabled = prefs.linoBackgroundEnabled,
                         isPaused = prefs.linoPaused,
+                        voiceStyle = prefs.linoVoiceStyle,
                         selectedVoiceName = prefs.linoTtsVoiceName,
                         state = nextState
                     )
@@ -167,6 +171,15 @@ class LinoAssistantController(
             scope.launch { prefsRepo.setLinoTtsVoiceName(voiceName) }
         }
         ttsManager.previewVoice(voiceName, languageCode)
+    }
+
+    fun setVoiceStyle(style: LinoVoiceStyle, preview: Boolean = false) {
+        ttsManager.setVoiceStyle(style)
+        scope.launch { prefsRepo.setLinoVoiceStyle(style) }
+        _uiState.update { it.copy(voiceStyle = style) }
+        if (preview) {
+            ttsManager.previewVoice(currentPrefs.linoTtsVoiceName.ifBlank { null }, currentPrefs.language.code)
+        }
     }
 
     fun interruptSpeakingForBargeIn() {
@@ -329,6 +342,7 @@ class LinoAssistantController(
                 return@launch
             }
             _uiState.update { it.copy(lastTranscript = interpretation.rawTranscript) }
+            workspaceBridge?.onVoicePhraseTriggered(interpretation.rawTranscript, interpretation.normalizedText)
             handleInterpretation(interpretation, source)
         }
     }
@@ -561,11 +575,28 @@ class LinoAssistantController(
         val finalMessage = if (lang == "ar") outcome.userMessageAr else outcome.userMessageEn
         recordVoiceCommand(interpretation, source, outcome.succeeded, finalMessage)
 
+        val updatedLaunchTarget = when {
+            interpretation.intent == LinoIntentType.OPEN_APP && outcome.succeeded && interpretation.targetParameter.isNotBlank() ->
+                interpretation.targetParameter
+            interpretation.intent == LinoIntentType.OPEN_CAMERA && outcome.succeeded ->
+                "camera"
+            else -> _uiState.value.context.lastLaunchedTarget
+        }
+        val updatedLaunchLabel = when {
+            interpretation.intent == LinoIntentType.OPEN_APP && outcome.succeeded && interpretation.targetParameter.isNotBlank() ->
+                interpretation.targetParameter
+            interpretation.intent == LinoIntentType.OPEN_CAMERA && outcome.succeeded ->
+                "Camera"
+            else -> _uiState.value.context.lastLaunchedLabel
+        }
+
         _uiState.update {
             it.copy(
                 context = ConversationContext(
                     lastIntent = interpretation.intent,
                     lastTargetParameter = interpretation.targetParameter,
+                    lastLaunchedTarget = updatedLaunchTarget,
+                    lastLaunchedLabel = updatedLaunchLabel,
                     lastLanguageCode = lang,
                     awaitingFollowUpUntilMs = now + 20_000L,
                     lastSpokenSummary = finalMessage

@@ -1,10 +1,13 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val AirLinkDarkScheme = darkColorScheme(
@@ -28,6 +31,27 @@ private val AirLinkDarkScheme = darkColorScheme(
     onError = Navy950
 )
 
+private val AirLinkLightScheme = lightColorScheme(
+    primary = TealPrimary,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFE0F2FE),
+    onPrimaryContainer = LightTextPrimary,
+    secondary = Blue500,
+    onSecondary = Color.White,
+    secondaryContainer = LightSurfaceVariant,
+    onSecondaryContainer = LightTextPrimary,
+    tertiary = Cyan400,
+    background = LightBg,
+    onBackground = LightTextPrimary,
+    surface = LightSurface,
+    onSurface = LightTextPrimary,
+    surfaceVariant = LightSurfaceVariant,
+    onSurfaceVariant = LightTextSecondary,
+    outline = LightBorder,
+    error = Color(0xFFDC2626),
+    onError = Color.White
+)
+
 private val AirLinkShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -36,11 +60,12 @@ private val AirLinkShapes = Shapes(
 
 @Composable
 fun AirLinkXTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
     isArabic: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = AirLinkDarkScheme,
+        colorScheme = if (darkTheme) AirLinkDarkScheme else AirLinkLightScheme,
         typography = airLinkTypography(isArabic),
         shapes = AirLinkShapes,
         content = content
