@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.History
@@ -46,6 +47,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
+import com.example.airlinkx.core.domain.ActionCategory
 import com.example.airlinkx.core.domain.AirActionType
 import com.example.airlinkx.core.domain.AppLanguage
 import com.example.airlinkx.core.domain.AppThemeMode
@@ -81,12 +84,15 @@ import com.example.airlinkx.core.domain.GestureType
 import com.example.airlinkx.core.domain.LinoUiState
 import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.PowerMode
+import com.example.airlinkx.core.domain.SelfTestCheckItem
+import com.example.airlinkx.core.domain.SelfTestCheckStatus
 import com.example.airlinkx.core.domain.SmartRoutineConditionType
 import com.example.airlinkx.core.domain.SmartRoutineConfig
 import com.example.airlinkx.core.domain.SmartRoutineTriggerType
 import com.example.airlinkx.core.domain.TransferItem
 import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.UserPreferencesState
+import com.example.airlinkx.core.domain.VisionDiagnostics
 import com.example.airlinkx.core.i18n.LocalAppStrings
 import com.example.airlinkx.data.db.ActionLogEntity
 import com.example.airlinkx.data.db.GestureProfileEntity
@@ -95,6 +101,7 @@ import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.SectionHeader
 import com.example.airlinkx.ui.components.StatusPill
 import com.example.airlinkx.ui.components.formatBytes
+import com.example.airlinkx.vision.HandLandmarkerModelManager
 import com.example.ui.theme.Amber400
 import com.example.ui.theme.Cyan400
 import com.example.ui.theme.Emerald400
@@ -374,7 +381,8 @@ fun SettingsScreen(
     onSetLinoTtsSpeechRate: (Float) -> Unit = {},
     onSetLinoTtsPitch: (Float) -> Unit = {},
     onPreviewLinoVoice: () -> Unit = {},
-    onOpenPrivacyCenter: () -> Unit = {}
+    onOpenPrivacyCenter: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
@@ -581,17 +589,33 @@ fun SettingsScreen(
             }
 
             GlassCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(s.privacyCenterTitle, style = MaterialTheme.typography.titleMedium)
-                        Text("Inspect permissions & wipe local voice/action/transfer logs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Privacy & Developer Diagnostics", style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.privacyCenterTitle, style = MaterialTheme.typography.bodyLarge)
+                            Text("Inspect permissions & wipe local voice/action/transfer logs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedButton(onClick = onOpenPrivacyCenter, modifier = Modifier.testTag("settings_open_privacy_btn")) {
+                            Text(s.privacyCenterTitle)
+                        }
                     }
-                    OutlinedButton(onClick = onOpenPrivacyCenter, modifier = Modifier.testTag("settings_open_privacy_btn")) {
-                        Text(s.privacyCenterTitle)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.diagnosticsTitle, style = MaterialTheme.typography.bodyLarge)
+                            Text("Hardware inspection, feature honesty & live self-tests", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.testTag("settings_open_diagnostics_btn")) {
+                            Text(s.runSelfTests)
+                        }
                     }
                 }
             }
@@ -616,7 +640,12 @@ fun DiagnosticsScreen(
     capabilities: DeviceCapabilitiesReport,
     honestyMatrix: List<FeatureStatusEntry>,
     isArabic: Boolean,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    modelState: HandLandmarkerModelManager.ModelState = HandLandmarkerModelManager.ModelState.Checking,
+    visionDiagnostics: VisionDiagnostics = VisionDiagnostics(),
+    selfTestResults: List<SelfTestCheckItem> = emptyList(),
+    isRunningSelfTests: Boolean = false,
+    onRunSelfTests: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     Column(
@@ -635,12 +664,75 @@ fun DiagnosticsScreen(
                 }
             )
 
+            // Interactive System Self-Test Runner
+            GlassCard(accentBorder = true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.runSelfTests, style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                        Text(
+                            text = "Verifies AES-256-GCM/SHA-256, MediaPipe .task archive, Camera/Mic/NLU/TTS, and network readiness.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = onRunSelfTests,
+                        enabled = !isRunningSelfTests,
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                        modifier = Modifier.testTag("diagnostics_run_selftest_btn")
+                    ) {
+                        Text(if (isRunningSelfTests) "Running..." else s.runSelfTests, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (isRunningSelfTests) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                if (selfTestResults.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    selfTestResults.forEach { item ->
+                        val (pillLabel, active, pillColor) = when (item.status) {
+                            SelfTestCheckStatus.PASSED -> Triple("PASSED", true, Emerald400)
+                            SelfTestCheckStatus.WARNING -> Triple("WARN", false, Amber400)
+                            SelfTestCheckStatus.FAILED -> Triple("FAILED", false, Rose400)
+                            SelfTestCheckStatus.SKIPPED_HARDWARE_REQUIRED -> Triple("HW REQ", false, Sky400)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "${item.detail}${if (item.durationMs > 0) " (${item.durationMs}ms)" else ""}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                label = pillLabel,
+                                active = active,
+                                activeColor = pillColor,
+                                inactiveColor = pillColor
+                            )
+                        }
+                    }
+                }
+            }
+
             GlassCard(accentBorder = true) {
                 Text("Device Hardware Inspection", style = MaterialTheme.typography.titleMedium, color = Cyan400)
                 Spacer(Modifier.height(6.dp))
                 Text("Device: ${capabilities.deviceManufacturer} ${capabilities.deviceModel}")
                 Text("OS: Android ${capabilities.androidVersion} (API ${capabilities.apiLevel})")
                 Text("HarmonyOS/Magic Prop: ${capabilities.harmonyOsInfo ?: "Not reported / Standard Android"}")
+                Text("Hand Model State: ${modelState.status.name} • Runtime Error: ${visionDiagnostics.modelError ?: "None"}")
                 Text("Front Camera: ${if (capabilities.frontCameraAvailable) "Available" else "Missing"} • Resolutions: ${capabilities.cameraResolutions.joinToString(", ").ifBlank { "N/A" }}")
                 Text("FPS Ranges: ${capabilities.cameraFpsRanges.joinToString(", ").ifBlank { "N/A" }}")
                 Text("Network Interfaces: ${capabilities.networkInterfaces.joinToString(", ").ifBlank { "None active" }}")
@@ -744,15 +836,18 @@ fun SmartRoutinesScreen(
     onToggleRoutine: (Long, Boolean) -> Unit,
     onDeleteRoutine: (Long) -> Unit,
     onRunNow: (SmartRoutineConfig) -> Unit,
-    onResolveConfirmation: (Boolean) -> Unit
+    onResolveConfirmation: (Boolean) -> Unit,
+    onUpdateRoutine: (SmartRoutineConfig) -> Unit = {}
 ) {
     val s = LocalAppStrings.current
+    var editingRoutineId by remember { mutableStateOf<Long?>(null) }
     var nameDraft by remember { mutableStateOf("") }
     var triggerType by remember { mutableStateOf(SmartRoutineTriggerType.GESTURE) }
     var triggerValue by remember { mutableStateOf(GestureType.OPEN_PALM.name) }
     var conditionType by remember { mutableStateOf(SmartRoutineConditionType.NONE) }
     var primaryAction by remember { mutableStateOf(AirActionType.SCREEN_START_CAPTURE) }
     var secondaryAction by remember { mutableStateOf(AirActionType.NONE) }
+    var actionParameterDraft by remember { mutableStateOf("") }
     var requiresConfirm by remember { mutableStateOf(false) }
 
     Column(
@@ -858,6 +953,22 @@ fun SmartRoutinesScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(s.runNow)
                             }
+                            IconButton(
+                                onClick = {
+                                    editingRoutineId = routine.id
+                                    nameDraft = routine.name
+                                    triggerType = routine.triggerType
+                                    triggerValue = routine.triggerValue
+                                    conditionType = routine.conditionType
+                                    primaryAction = routine.actionSequence.firstOrNull() ?: AirActionType.SCREEN_START_CAPTURE
+                                    secondaryAction = routine.actionSequence.getOrNull(1) ?: AirActionType.NONE
+                                    actionParameterDraft = routine.actionParameter
+                                    requiresConfirm = routine.requiresConfirmation
+                                },
+                                modifier = Modifier.testTag("routine_edit_${routine.id}")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit Routine", tint = Cyan400)
+                            }
                             Switch(checked = routine.enabled, onCheckedChange = { onToggleRoutine(routine.id, it) })
                             IconButton(onClick = { onDeleteRoutine(routine.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = s.delete, tint = Rose400)
@@ -867,9 +978,26 @@ fun SmartRoutinesScreen(
                 }
             }
 
-            // Custom Routine Builder
+            // Custom Routine Builder & Editor
             GlassCard(accentBorder = true) {
-                Text("Build Custom Routine", style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (editingRoutineId != null) "Edit Routine #$editingRoutineId" else "Build Custom Routine",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Cyan400
+                    )
+                    if (editingRoutineId != null) {
+                        OutlinedButton(onClick = {
+                            editingRoutineId = null
+                            nameDraft = ""
+                            actionParameterDraft = ""
+                        }) { Text(s.cancel) }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = nameDraft,
@@ -942,24 +1070,35 @@ fun SmartRoutinesScreen(
                     }
                 }
 
+                Spacer(Modifier.height(10.dp))
+                RoutineActionDropdown(
+                    label = "Primary Action",
+                    selected = primaryAction,
+                    tag = "routine_primary_action_btn",
+                    onSelected = { primaryAction = it }
+                )
                 Spacer(Modifier.height(8.dp))
-                Text("Primary Action", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        AirActionType.SCREEN_START_CAPTURE,
-                        AirActionType.MEDIA_TOGGLE_PLAY_PAUSE,
-                        AirActionType.MEDIA_PAUSE,
-                        AirActionType.MEDIA_VOLUME_UP,
-                        AirActionType.MEDIA_VOLUME_DOWN,
-                        AirActionType.NAV_SCROLL_DOWN,
-                        AirActionType.TRANSFER_START
-                    ).forEach { act ->
-                        FilterChip(
-                            selected = primaryAction == act,
-                            onClick = { primaryAction = act },
-                            label = { Text(s.actionLabel(act), style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
+                RoutineActionDropdown(
+                    label = "Secondary Action (Optional)",
+                    selected = secondaryAction,
+                    tag = "routine_secondary_action_btn",
+                    onSelected = { secondaryAction = it }
+                )
+
+                if (primaryAction == AirActionType.CUSTOM_LAUNCH_APP ||
+                    primaryAction == AirActionType.CUSTOM_INTERNAL_COMMAND ||
+                    secondaryAction == AirActionType.CUSTOM_LAUNCH_APP ||
+                    secondaryAction == AirActionType.CUSTOM_INTERNAL_COMMAND ||
+                    actionParameterDraft.isNotBlank()
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = actionParameterDraft,
+                        onValueChange = { actionParameterDraft = it },
+                        label = { Text("Action Parameter (Package Name or Internal Command)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("routine_param_input")
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -972,13 +1111,74 @@ fun SmartRoutinesScreen(
                             primaryAction.takeIf { it != AirActionType.NONE },
                             secondaryAction.takeIf { it != AirActionType.NONE }
                         )
-                        onSaveRoutine(nameDraft, triggerType, triggerValue, conditionType, seq, "", requiresConfirm)
+                        val existingId = editingRoutineId
+                        if (existingId != null) {
+                            onUpdateRoutine(
+                                SmartRoutineConfig(
+                                    id = existingId,
+                                    name = nameDraft,
+                                    triggerType = triggerType,
+                                    triggerValue = triggerValue,
+                                    conditionType = conditionType,
+                                    actionSequence = seq,
+                                    actionParameter = actionParameterDraft,
+                                    requiresConfirmation = requiresConfirm,
+                                    enabled = true
+                                )
+                            )
+                            editingRoutineId = null
+                        } else {
+                            onSaveRoutine(nameDraft, triggerType, triggerValue, conditionType, seq, actionParameterDraft, requiresConfirm)
+                        }
                         nameDraft = ""
+                        actionParameterDraft = ""
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("routine_save_btn")
                 ) {
-                    Text(s.createRoutine, fontWeight = FontWeight.Bold)
+                    Text(if (editingRoutineId != null) s.save else s.createRoutine, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutineActionDropdown(
+    label: String,
+    selected: AirActionType,
+    tag: String,
+    onSelected: (AirActionType) -> Unit
+) {
+    val s = LocalAppStrings.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth().testTag(tag)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(s.actionLabel(selected), color = Cyan400)
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(s.actionLabel(AirActionType.NONE)) },
+                onClick = {
+                    onSelected(AirActionType.NONE)
+                    expanded = false
+                }
+            )
+            ActionCategory.entries.forEach { cat ->
+                AirActionType.entries.filter { it.category == cat && it != AirActionType.NONE }.forEach { action ->
+                    DropdownMenuItem(
+                        text = { Text("[${s.categoryLabel(cat)}] ${s.actionLabel(action)}") },
+                        onClick = {
+                            onSelected(action)
+                            expanded = false
+                        }
+                    )
                 }
             }
         }

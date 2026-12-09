@@ -180,7 +180,14 @@ data class AppStrings(
     val wipeAllLocalData: String,
     val companionRelayTitle: String,
     val connectRelay: String,
-    val sendNote: String
+    val sendNote: String,
+    val startLinoBtn: String,
+    val changeVoiceBtn: String,
+    val customizeGesturesBtn: String,
+    val modelDownloadingTitle: String,
+    val modelVerifyingTitle: String,
+    val modelFailedTitle: String,
+    val runSelfTests: String
 ) {
     fun themeModeLabel(mode: AppThemeMode): String = when (language) {
         AppLanguage.ENGLISH -> when (mode) {
@@ -608,7 +615,14 @@ val EnglishStrings = AppStrings(
     wipeAllLocalData = "Wipe All Local Logs & History",
     companionRelayTitle = "Companion WebSocket Relay",
     connectRelay = "Join Room",
-    sendNote = "Send Note"
+    sendNote = "Send Note",
+    startLinoBtn = "START LINO",
+    changeVoiceBtn = "Change Voice",
+    customizeGesturesBtn = "Customize Gestures",
+    modelDownloadingTitle = "Downloading Hand Landmarker Model...",
+    modelVerifyingTitle = "Verifying MediaPipe .task Bundle...",
+    modelFailedTitle = "Hand Landmarker Model Failed",
+    runSelfTests = "Run System Self-Tests"
 )
 
 val ArabicStrings = AppStrings(
@@ -777,7 +791,14 @@ val ArabicStrings = AppStrings(
     wipeAllLocalData = "مسح كافة السجلات المحلية",
     companionRelayTitle = "خادم التوجيه Companion Relay",
     connectRelay = "انضمام للغرفة",
-    sendNote = "إرسال رسالة"
+    sendNote = "إرسال رسالة",
+    startLinoBtn = "بدء LINO",
+    changeVoiceBtn = "تغيير الصوت",
+    customizeGesturesBtn = "تخصيص الإيماءات",
+    modelDownloadingTitle = "جاري تنزيل نموذج تتبع اليد...",
+    modelVerifyingTitle = "جاري التحقق من ملف .task الرسمي...",
+    modelFailedTitle = "تعذر تحميل نموذج تتبع اليد",
+    runSelfTests = "تشغيل الفحص الذاتي للنظام"
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

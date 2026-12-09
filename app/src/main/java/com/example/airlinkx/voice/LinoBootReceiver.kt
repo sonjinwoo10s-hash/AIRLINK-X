@@ -68,6 +68,10 @@ class LinoBootReceiver : BroadcastReceiver() {
         }
     }
 
+    companion object {
+        const val EXTRA_RESUME_LINO = "com.example.airlinkx.EXTRA_RESUME_LINO"
+    }
+
     private fun postTapToResumeNotification(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,9 +82,13 @@ class LinoBootReceiver : BroadcastReceiver() {
             )
             nm.createNotificationChannel(ch)
         }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            putExtra(EXTRA_RESUME_LINO, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
         val tapIntent = PendingIntent.getActivity(
             context, 91,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            launchIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = NotificationCompat.Builder(context, LinoVoiceService.CHANNEL_ID)

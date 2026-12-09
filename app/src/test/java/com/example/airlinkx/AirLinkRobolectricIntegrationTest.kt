@@ -498,4 +498,154 @@ class AirLinkRobolectricIntegrationTest {
         composeRule.onNodeWithTag("routine_preset_quiet").performScrollTo().performClick()
         assertThat(presetSaved).isTrue()
     }
+
+    @Test
+    fun `dashboard shows focused START LINO CTA before activation and active session controls after activation`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val caps = com.example.airlinkx.core.capabilities.DeviceCapabilityInspector(context).inspect()
+        val linoStateHolder = androidx.compose.runtime.mutableStateOf(com.example.airlinkx.core.domain.LinoUiState())
+        var navigatedRoute = ""
+
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    com.example.airlinkx.ui.screens.DashboardScreen(
+                        prefs = UserPreferencesState(language = AppLanguage.ENGLISH),
+                        visionDiagnostics = com.example.airlinkx.core.domain.VisionDiagnostics(),
+                        modelState = com.example.airlinkx.vision.HandLandmarkerModelManager.ModelState.Error(
+                            message = "Invalid server response (HTTP 503)",
+                            reason = com.example.airlinkx.vision.HandLandmarkerModelManager.FailureReason.NETWORK_OR_HTTP
+                        ),
+                        capabilities = caps,
+                        activeProfile = null,
+                        selectedPeer = null,
+                        transfers = emptyList(),
+                        actionLogs = emptyList(),
+                        browserServerRunning = false,
+                        onNavigate = { navigatedRoute = it },
+                        onDownloadModel = {},
+                        onToggleLanguage = {},
+                        linoState = linoStateHolder.value,
+                        onToggleLinoBackground = { enabled ->
+                            linoStateHolder.value = linoStateHolder.value.copy(
+                                backgroundEnabled = enabled,
+                                state = com.example.airlinkx.core.domain.LinoState.WAKE_LISTENING
+                            )
+                        }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Before activation: START LINO button visible, active controls hidden, model error Retry visible
+        composeRule.onNodeWithTag("dash_start_lino_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_download_model_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_customize_gestures_btn").assertDoesNotExist()
+
+        // Activate LINO state directly for deterministic check (avoids runtime permission prompt in Robolectric)
+        composeRule.runOnUiThread {
+            linoStateHolder.value = com.example.airlinkx.core.domain.LinoUiState(
+                backgroundEnabled = true,
+                state = com.example.airlinkx.core.domain.LinoState.WAKE_LISTENING,
+                micPermissionGranted = true
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("dash_start_lino_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("dash_lino_pause_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_lino_disable_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_change_voice_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("dash_customize_gestures_btn").performScrollTo().performClick()
+        assertThat(navigatedRoute).isEqualTo("gesture_config")
+    }
+
+    @Test
+    fun `diagnostics screen runs system self-tests`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val caps = com.example.airlinkx.core.capabilities.DeviceCapabilityInspector(context).inspect()
+        var selfTestsTriggered = false
+
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    com.example.airlinkx.ui.screens.DiagnosticsScreen(
+                        capabilities = caps,
+                        honestyMatrix = emptyList(),
+                        isArabic = false,
+                        onRefresh = {},
+                        selfTestResults = listOf(
+                            com.example.airlinkx.core.domain.SelfTestCheckItem(
+                                id = "crypto",
+                                title = "AES-256-GCM & SHA-256 Engine",
+                                status = com.example.airlinkx.core.domain.SelfTestCheckStatus.PASSED,
+                                detail = "Verified"
+                            )
+                        ),
+                        onRunSelfTests = { selfTestsTriggered = true }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diagnostics_run_selftest_btn").performScrollTo().performClick()
+        assertThat(selfTestsTriggered).isTrue()
+    }
+
+    @Test
+    fun `smart routines screen edits existing routine`() {
+        var updatedRoutine: com.example.airlinkx.core.domain.SmartRoutineConfig? = null
+        val sampleRoutine = com.example.airlinkx.core.domain.SmartRoutineConfig(
+            id = 42L,
+            name = "Evening Chill",
+            triggerType = com.example.airlinkx.core.domain.SmartRoutineTriggerType.GESTURE,
+            triggerValue = com.example.airlinkx.core.domain.GestureType.CLOSED_FIST.name,
+            conditionType = com.example.airlinkx.core.domain.SmartRoutineConditionType.TIME_NIGHTTIME,
+            actionSequence = listOf(com.example.airlinkx.core.domain.AirActionType.MEDIA_PAUSE),
+            requiresConfirmation = false,
+            enabled = true
+        )
+
+        composeRule.setContent {
+            AirLinkXTheme(isArabic = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)) {
+                    com.example.airlinkx.ui.screens.SmartRoutinesScreen(
+                        routines = listOf(sampleRoutine),
+                        pendingConfirmation = null,
+                        onSaveRoutine = { _, _, _, _, _, _, _ -> },
+                        onToggleRoutine = { _, _ -> },
+                        onDeleteRoutine = {},
+                        onRunNow = {},
+                        onResolveConfirmation = {},
+                        onUpdateRoutine = { updatedRoutine = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("routine_edit_42").performScrollTo().performClick()
+        composeRule.onNodeWithTag("routine_save_btn").performScrollTo().performClick()
+        val captured = updatedRoutine
+        assertThat(captured).isNotNull()
+        assertThat(captured?.id).isEqualTo(42L)
+        assertThat(captured?.name).isEqualTo("Evening Chill")
+    }
+
+    @Test
+    fun `app root launches directly onto Dashboard with START LINO and theme toggle`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.airlinkx.ui.viewmodel.MainViewModel(app)
+        composeRule.setContent {
+            com.example.airlinkx.ui.navigation.AirLinkXRoot(
+                viewModel = vm,
+                widthSizeClass = androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Compact
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dash_start_lino_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_theme_toggle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("topbar_settings_btn").assertIsDisplayed()
+    }
 }
+

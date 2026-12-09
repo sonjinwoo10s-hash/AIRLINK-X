@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.FolderOpen
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
@@ -45,6 +47,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiFind
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +58,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -95,6 +101,7 @@ import com.example.airlinkx.core.i18n.stringsFor
 import com.example.airlinkx.screen.ScreenshotEditor
 import com.example.airlinkx.ui.components.GlassCard
 import com.example.airlinkx.ui.components.SectionHeader
+import com.example.airlinkx.ui.components.formatBytes
 import com.example.airlinkx.ui.screens.AboutScreen
 import com.example.airlinkx.ui.screens.AirControlScreen
 import com.example.airlinkx.ui.screens.BrowserReceiverSetupScreen
@@ -120,6 +127,8 @@ import com.example.airlinkx.ui.viewmodel.ScreenCaptureIntentRequest
 import com.example.airlinkx.vision.HandLandmarkerModelManager
 import com.example.ui.theme.AirLinkXTheme
 import com.example.ui.theme.Cyan400
+import com.example.ui.theme.Emerald400
+import com.example.ui.theme.Navy950
 import kotlinx.serialization.Serializable
 
 sealed interface AirRoute {
@@ -156,6 +165,7 @@ fun AirLinkXRoot(
     // 30fps hand tracking, pointer updates, and LINO waveform ticks never recompose Scaffold/NavHost.
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val toastBanner by viewModel.toastBanner.collectAsStateWithLifecycle()
+    val globalPendingConsent by viewModel.pendingIncomingConsent.collectAsStateWithLifecycle()
 
     val isArabic = prefs.language == AppLanguage.ARABIC
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
@@ -275,9 +285,7 @@ fun AirLinkXRoot(
                     Triple(AirRoute.Dashboard, strings.navDashboard, Icons.Default.Dashboard),
                     Triple(AirRoute.Studio, strings.navStudio, Icons.Default.CameraAlt),
                     Triple(AirRoute.AirControl, strings.navControl, Icons.Default.Gesture),
-                    Triple(AirRoute.ScreenWorkspace, strings.navScreen, Icons.Default.Screenshot),
                     Triple(AirRoute.TransferCenter, strings.navTransfer, Icons.Default.SwapHoriz),
-                    Triple(AirRoute.DeviceDiscovery, strings.navConnect, Icons.Default.WifiFind),
                     Triple(AirRoute.MoreHub, strings.navMore, Icons.Default.Apps)
                 )
             }
@@ -301,6 +309,31 @@ fun AirLinkXRoot(
                                     IconButton(onClick = { navController.popBackStack() }) {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                                     }
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.setThemeMode(
+                                            if (darkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("topbar_theme_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                        contentDescription = strings.themeModeSetting,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { navigateRoute("settings") },
+                                    modifier = Modifier.testTag("topbar_settings_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = strings.settingsTitle
+                                    )
                                 }
                             }
                         )
@@ -359,10 +392,7 @@ fun AirLinkXRoot(
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        val startDestination: AirRoute = remember {
-                            if (prefs.onboardingCompleted) AirRoute.Dashboard else AirRoute.Onboarding
-                        }
-                        NavHost(navController = navController, startDestination = startDestination) {
+                        NavHost(navController = navController, startDestination = AirRoute.Dashboard) {
                             composable<AirRoute.Onboarding> {
                                 OnboardingScreen(
                                     currentLanguage = prefs.language,
@@ -524,7 +554,8 @@ fun AirLinkXRoot(
                                     onToggleRoutine = viewModel::toggleSmartRoutine,
                                     onDeleteRoutine = viewModel::deleteSmartRoutine,
                                     onRunNow = viewModel::runSmartRoutineNow,
-                                    onResolveConfirmation = viewModel::resolveRoutineConfirmation
+                                    onResolveConfirmation = viewModel::resolveRoutineConfirmation,
+                                    onUpdateRoutine = viewModel::updateSmartRoutine
                                 )
                             }
                             composable<AirRoute.PrivacyCenter> {
@@ -594,16 +625,26 @@ fun AirLinkXRoot(
                                     onSetLinoTtsSpeechRate = viewModel::setLinoTtsSpeechRate,
                                     onSetLinoTtsPitch = viewModel::setLinoTtsPitch,
                                     onPreviewLinoVoice = { viewModel.previewLinoVoice(null) },
-                                    onOpenPrivacyCenter = { navigateRoute("privacy") }
+                                    onOpenPrivacyCenter = { navigateRoute("privacy") },
+                                    onOpenDiagnostics = { navigateRoute("diagnostics") }
                                 )
                             }
                             composable<AirRoute.Diagnostics> {
                                 val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
+                                val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+                                val visionDiag by viewModel.visionDiagnostics.collectAsStateWithLifecycle()
+                                val selfTests by viewModel.selfTestResults.collectAsStateWithLifecycle()
+                                val runningSelfTests by viewModel.isRunningSelfTests.collectAsStateWithLifecycle()
                                 DiagnosticsScreen(
                                     capabilities = capabilities,
                                     honestyMatrix = viewModel.honestyMatrix,
                                     isArabic = isArabic,
-                                    onRefresh = viewModel::refreshCapabilities
+                                    onRefresh = viewModel::refreshCapabilities,
+                                    modelState = modelState,
+                                    visionDiagnostics = visionDiag,
+                                    selfTestResults = selfTests,
+                                    isRunningSelfTests = runningSelfTests,
+                                    onRunSelfTests = viewModel::runSystemSelfTests
                                 )
                             }
                             composable<AirRoute.About> {
@@ -615,6 +656,33 @@ fun AirLinkXRoot(
                         }
                     }
                 }
+            }
+
+            if (globalPendingConsent != null && currentDest?.hasRoute(AirRoute.TransferCenter::class) != true) {
+                val consent = globalPendingConsent!!
+                AlertDialog(
+                    onDismissRequest = { viewModel.resolveIncomingConsent(false) },
+                    title = { Text(strings.incomingApprovalTitle, color = Cyan400) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("${consent.handshake.senderName} (${consent.remoteAddress})")
+                            Text("${consent.handshake.fileName} • ${formatBytes(consent.handshake.sizeBytes)}")
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { viewModel.resolveIncomingConsent(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Navy950),
+                            modifier = Modifier.testTag("global_consent_approve_btn")
+                        ) { Text(strings.approve) }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { viewModel.resolveIncomingConsent(false) },
+                            modifier = Modifier.testTag("global_consent_reject_btn")
+                        ) { Text(strings.reject) }
+                    }
+                )
             }
         }
     }
@@ -725,6 +793,8 @@ private fun AirControlRoute(viewModel: MainViewModel) {
 private fun MoreHubScreen(onNavigate: (String) -> Unit) {
     val s = LocalAppStrings.current
     val entries: List<Triple<String, String, ImageVector>> = listOf(
+        Triple("screen", s.screenshotWorkspaceTitle, Icons.Default.Screenshot),
+        Triple("discovery", s.deviceDiscoveryTitle, Icons.Default.WifiFind),
         Triple("routines", s.routinesTitle, Icons.Default.AutoAwesome),
         Triple("gesture_config", s.gestureConfigTitle, Icons.Default.Tune),
         Triple("files", s.fileManagerTitle, Icons.Default.FolderOpen),
@@ -737,6 +807,7 @@ private fun MoreHubScreen(onNavigate: (String) -> Unit) {
         Triple("permissions", s.permissionsTitle, Icons.Default.Security),
         Triple("settings", s.settingsTitle, Icons.Default.Settings),
         Triple("diagnostics", s.diagnosticsTitle, Icons.Default.Memory),
+        Triple("onboarding", s.onboardingTitle1, Icons.Default.Apps),
         Triple("about", s.aboutTitle, Icons.Default.Info)
     )
     Column(

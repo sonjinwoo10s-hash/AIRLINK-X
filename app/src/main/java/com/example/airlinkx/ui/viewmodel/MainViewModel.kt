@@ -28,6 +28,8 @@ import com.example.airlinkx.core.domain.LinoUiState
 import com.example.airlinkx.core.domain.LinoVoiceStyle
 import com.example.airlinkx.core.domain.PairingSession
 import com.example.airlinkx.core.domain.PowerMode
+import com.example.airlinkx.core.domain.SelfTestCheckItem
+import com.example.airlinkx.core.domain.SelfTestCheckStatus
 import com.example.airlinkx.core.domain.SmartRoutineConditionType
 import com.example.airlinkx.core.domain.SmartRoutineConfig
 import com.example.airlinkx.core.domain.SmartRoutineTriggerType
@@ -36,6 +38,7 @@ import com.example.airlinkx.core.domain.TransferStatus
 import com.example.airlinkx.core.domain.TransportChannel
 import com.example.airlinkx.core.domain.UserPreferencesState
 import com.example.airlinkx.core.domain.VisionDiagnostics
+import com.example.airlinkx.core.security.SecurityManager
 import com.example.airlinkx.data.db.ActionLogEntity
 import com.example.airlinkx.data.db.GestureProfileEntity
 import com.example.airlinkx.data.db.ScreenshotRecordEntity
@@ -212,6 +215,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _accessibilityEnabled = MutableStateFlow(false)
     val accessibilityEnabled: StateFlow<Boolean> = _accessibilityEnabled.asStateFlow()
+
+    private val _selfTestResults = MutableStateFlow<List<SelfTestCheckItem>>(emptyList())
+    val selfTestResults: StateFlow<List<SelfTestCheckItem>> = _selfTestResults.asStateFlow()
+
+    private val _isRunningSelfTests = MutableStateFlow(false)
+    val isRunningSelfTests: StateFlow<Boolean> = _isRunningSelfTests.asStateFlow()
 
     private val stagedLookup = ConcurrentHashMap<String, StagedLocalFile>()
 
@@ -485,6 +494,190 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _accessibilityEnabled.value = container.capabilityInspector.isAccessibilityServiceEnabled()
             container.linoAssistantController.refreshEnvironmentFlags()
             visionEngine.modelManager.refreshStatus()
+            container.bluetoothManager.startIncomingServer { container.lanTransport.activeSession.value }
+        }
+    }
+
+    fun runSystemSelfTests() {
+        if (_isRunningSelfTests.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isRunningSelfTests.value = true
+            try {
+                val results = mutableListOf<SelfTestCheckItem>()
+                val caps = container.capabilityInspector.inspect()
+                _capabilities.value = caps
+
+                // 1. Cryptographic Engine & Integrity Self-Test
+                val cryptoStart = System.currentTimeMillis()
+                val cryptoItem = runCatching {
+                    val sample = "AIRLINKX_CRYPTO_SELF_TEST_PAYLOAD".toByteArray()
+                    val key = SecurityManager.deriveSessionAesKey("self_test_session_secret")
+                    val enc = SecurityManager.encryptAesGcm(sample, key)
+                    val dec = SecurityManager.decryptAesGcm(enc, key)
+                    val shaOk = SecurityManager.sha256(sample) == SecurityManager.sha256(dec)
+                    if (dec.contentEquals(sample) && shaOk) {
+                        SelfTestCheckItem(
+                            id = "crypto",
+                            title = "AES-256-GCM & SHA-256 Engine",
+                            status = SelfTestCheckStatus.PASSED,
+                            detail = "Authenticated encryption roundtrip and SHA-256 digest matched.",
+                            durationMs = System.currentTimeMillis() - cryptoStart
+                        )
+                    } else {
+                        SelfTestCheckItem(
+                            id = "crypto",
+                            title = "AES-256-GCM & SHA-256 Engine",
+                            status = SelfTestCheckStatus.FAILED,
+                            detail = "Decrypted payload mismatch.",
+                            durationMs = System.currentTimeMillis() - cryptoStart
+                        )
+                    }
+                }.getOrElse { err ->
+                    SelfTestCheckItem(
+                        id = "crypto",
+                        title = "AES-256-GCM & SHA-256 Engine",
+                        status = SelfTestCheckStatus.FAILED,
+                        detail = err.message ?: "Crypto self-test failed",
+                        durationMs = System.currentTimeMillis() - cryptoStart
+                    )
+                }
+                results += cryptoItem
+
+                // 2. MediaPipe .task Model Availability & Archive Validation
+                val modelStart = System.currentTimeMillis()
+                val mState = visionEngine.modelManager.refreshStatus()
+                val modelCheck = when (mState) {
+                    is HandLandmarkerModelManager.ModelState.Ready -> SelfTestCheckItem(
+                        id = "model_archive",
+                        title = "Hand Landmarker (.task) Bundle",
+                        status = SelfTestCheckStatus.PASSED,
+                        detail = "Verified (${mState.sizeBytes / 1024} KB • SHA ${mState.sha256.take(12)}).",
+                        durationMs = System.currentTimeMillis() - modelStart
+                    )
+                    is HandLandmarkerModelManager.ModelState.Error -> SelfTestCheckItem(
+                        id = "model_archive",
+                        title = "Hand Landmarker (.task) Bundle",
+                        status = SelfTestCheckStatus.FAILED,
+                        detail = "${mState.reason.name}: ${mState.message}",
+                        durationMs = System.currentTimeMillis() - modelStart
+                    )
+                    else -> SelfTestCheckItem(
+                        id = "model_archive",
+                        title = "Hand Landmarker (.task) Bundle",
+                        status = SelfTestCheckStatus.WARNING,
+                        detail = "Model not downloaded yet. Tap Download in Studio or Model section.",
+                        durationMs = System.currentTimeMillis() - modelStart
+                    )
+                }
+                results += modelCheck
+
+                // 3. MediaPipe HandLandmarker Runtime Initialization
+                val initStart = System.currentTimeMillis()
+                val initOk = if (mState is HandLandmarkerModelManager.ModelState.Ready) {
+                    visionEngine.initializeLandmarkerIfReady()
+                } else false
+                val diag = visionEngine.diagnostics.value
+                results += SelfTestCheckItem(
+                    id = "mediapipe_init",
+                    title = "MediaPipe HandLandmarker Runtime",
+                    status = when {
+                        initOk -> SelfTestCheckStatus.PASSED
+                        mState !is HandLandmarkerModelManager.ModelState.Ready -> SelfTestCheckStatus.SKIPPED_HARDWARE_REQUIRED
+                        else -> SelfTestCheckStatus.FAILED
+                    },
+                    detail = when {
+                        initOk -> "HandLandmarker initialized and ready for VIDEO frames."
+                        mState !is HandLandmarkerModelManager.ModelState.Ready -> "Requires verified hand_landmarker.task model first."
+                        else -> diag.modelError ?: "HandLandmarker failed to initialize."
+                    },
+                    durationMs = System.currentTimeMillis() - initStart
+                )
+
+                // 4. CameraX Front Camera Availability
+                val camGranted = container.capabilityInspector.hasPermission(android.Manifest.permission.CAMERA)
+                results += SelfTestCheckItem(
+                    id = "camera",
+                    title = "Front Camera (Air Vision)",
+                    status = when {
+                        !caps.frontCameraAvailable -> SelfTestCheckStatus.SKIPPED_HARDWARE_REQUIRED
+                        camGranted -> SelfTestCheckStatus.PASSED
+                        else -> SelfTestCheckStatus.WARNING
+                    },
+                    detail = when {
+                        !caps.frontCameraAvailable -> "No front camera exposed by CameraManager in this environment."
+                        camGranted -> "Front camera detected & CAMERA permission granted (${caps.cameraResolutions.firstOrNull() ?: "auto"})."
+                        else -> "Front camera detected; awaiting CAMERA runtime permission."
+                    }
+                )
+
+                // 5. LINO Bilingual NLU, Mic & TTS Check
+                val nluStart = System.currentTimeMillis()
+                val nluEngine = com.example.airlinkx.voice.LinoNluEngine(
+                    installedAppResolver = container.linoAssistantController.appResolver
+                )
+                val enParse = nluEngine.interpret("Turn Wi-Fi on", customWakeWord = preferences.value.linoWakeWord)
+                val arParse = nluEngine.interpret("افتح الكاميرا", customWakeWord = preferences.value.linoWakeWord)
+                val linoUi = linoState.value
+                val nluOk = enParse.intent == com.example.airlinkx.core.domain.LinoIntentType.WIFI_ON &&
+                    arParse.intent == com.example.airlinkx.core.domain.LinoIntentType.OPEN_CAMERA
+                results += SelfTestCheckItem(
+                    id = "lino_nlu_tts",
+                    title = "LINO NLU, Mic & TTS",
+                    status = when {
+                        !nluOk -> SelfTestCheckStatus.FAILED
+                        linoUi.micPermissionGranted && linoUi.recognizerAvailable -> SelfTestCheckStatus.PASSED
+                        else -> SelfTestCheckStatus.WARNING
+                    },
+                    detail = buildString {
+                        append(if (nluOk) "Bilingual NLU OK" else "NLU parse failure")
+                        append(" • Mic: ${if (linoUi.micPermissionGranted) "Granted" else "Not granted"}")
+                        append(" • SpeechRecognizer: ${if (linoUi.recognizerAvailable) "Ready" else "Unavailable"}")
+                        append(" • TTS voices: ${linoUi.availableVoices.size}")
+                    },
+                    durationMs = System.currentTimeMillis() - nluStart
+                )
+
+                // 6. Accessibility & System Control
+                val accEnabled = container.capabilityInspector.isAccessibilityServiceEnabled()
+                results += SelfTestCheckItem(
+                    id = "accessibility",
+                    title = "Cross-App Accessibility Control",
+                    status = if (accEnabled) SelfTestCheckStatus.PASSED else SelfTestCheckStatus.WARNING,
+                    detail = if (accEnabled) {
+                        "AirLinkAccessibilityService connected for external scroll/back/tap dispatch."
+                    } else {
+                        "Not enabled (optional). In-app Air Pointer & Air Scroll remain functional."
+                    }
+                )
+
+                // 7. Air Transfer, Browser Receiver & Companion Relay
+                val relay = companionRelayState.value
+                val lanIp = container.lanTransport.getLocalLanIp()
+                results += SelfTestCheckItem(
+                    id = "transfer_network",
+                    title = "Air Transfer, Browser Receiver & Relay",
+                    status = if (caps.networkInterfaces.isNotEmpty() || lanIp != "127.0.0.1") {
+                        SelfTestCheckStatus.PASSED
+                    } else {
+                        SelfTestCheckStatus.WARNING
+                    },
+                    detail = "LAN IP: $lanIp • Wi-Fi Direct: ${caps.wifiDirectSupported} • BT: ${caps.bluetoothSupported} • Companion Relay: ${relay.status.name}"
+                )
+
+                // 8. Storage & Huawei MatePad / HarmonyOS Compatibility
+                val freeMb = caps.availableStorageBytes / (1024L * 1024L)
+                results += SelfTestCheckItem(
+                    id = "storage_huawei",
+                    title = "Storage & HarmonyOS/MatePad Environment",
+                    status = if (freeMb > 50) SelfTestCheckStatus.PASSED else SelfTestCheckStatus.WARNING,
+                    detail = "${freeMb} MB free • ${caps.harmonyOsInfo ?: "Standard Android ${caps.androidVersion}"} • Unrestrict battery: ${linoUi.batteryOptimizationIgnored}"
+                )
+
+                _selfTestResults.value = results
+                showBanner("Completed ${results.size} system diagnostic checks")
+            } finally {
+                _isRunningSelfTests.value = false
+            }
         }
     }
 
@@ -598,6 +791,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showBanner("Saved routine: $cleanName")
     }
 
+    fun updateSmartRoutine(routine: SmartRoutineConfig) = viewModelScope.launch(Dispatchers.IO) {
+        val cleanName = routine.name.trim().ifBlank { "Routine ${routine.id}" }
+        container.smartRoutineRepository.saveRoutine(
+            routine.copy(
+                name = cleanName,
+                triggerValue = routine.triggerValue.trim(),
+                actionParameter = routine.actionParameter.trim()
+            )
+        )
+        showBanner("Updated routine: $cleanName")
+    }
+
     fun toggleSmartRoutine(id: Long, enabled: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         container.smartRoutineRepository.setEnabled(id, enabled)
     }
@@ -638,20 +843,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         container.actionLogDao.clearAll()
         transferRepo.clearAll()
         container.screenshotDao.clearAll()
-        showBanner("All local logs & records wiped")
+        val app = getApplication<Application>()
+        runCatching { File(app.filesDir, "screenshots").deleteRecursively() }
+        runCatching { File(app.filesDir, "transfer_staging").deleteRecursively() }
+        runCatching { File(app.filesDir, "AirLinkX_Received").deleteRecursively() }
+        ScreenshotEditor.invalidatePreviewCache()
+        _stagedFiles.value = emptyList()
+        stagedLookup.clear()
+        showBanner("All local logs, screenshots & staged cache wiped")
     }
 
     fun deleteHandModel() = viewModelScope.launch(Dispatchers.IO) {
         visionEngine.stopCamera()
+        visionEngine.resetLandmarker()
         visionEngine.modelManager.deleteLocalModel()
         showBanner("Cached hand model deleted")
     }
 
-    fun downloadHandModel() = viewModelScope.launch(Dispatchers.IO) {
-        val result = visionEngine.modelManager.downloadOfficialModel()
+    fun downloadHandModel(forceRedownload: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
+        val result = visionEngine.modelManager.downloadOfficialModel(forceRedownload = forceRedownload)
         if (result.isSuccess) {
-            visionEngine.initializeLandmarkerIfReady()
-            showBanner("Hand Landmarker model ready.")
+            val initOk = visionEngine.initializeLandmarkerIfReady()
+            if (initOk) {
+                showBanner("Hand Landmarker model verified & ready.")
+            } else {
+                showBanner(visionDiagnostics.value.modelError ?: "Model downloaded; initialization requires device MediaPipe runtime.")
+            }
         } else {
             showBanner(result.exceptionOrNull()?.message ?: "Model download failed")
         }

@@ -550,3 +550,20 @@ data class LinoUiState(
     val context: ConversationContext = ConversationContext()
 )
 
+@Serializable
+enum class SelfTestCheckStatus {
+    PASSED,
+    WARNING,
+    FAILED,
+    SKIPPED_HARDWARE_REQUIRED
+}
+
+@Serializable
+data class SelfTestCheckItem(
+    val id: String,
+    val title: String,
+    val status: SelfTestCheckStatus,
+    val detail: String,
+    val durationMs: Long = 0L
+)
+

@@ -249,10 +249,15 @@ fun AirControlScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Air Scroll Item #${idx + 1}", style = MaterialTheme.typography.bodyLarge)
-                                Text("Swipe Up / Down", style = MaterialTheme.typography.labelSmall, color = Cyan400)
+                                Text("Workspace Feed Entry #${idx + 1}", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = "Page $activePage",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }

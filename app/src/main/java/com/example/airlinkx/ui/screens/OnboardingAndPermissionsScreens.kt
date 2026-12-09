@@ -87,11 +87,13 @@ fun OnboardingScreen(
         Triple(Icons.Default.SwapHoriz, s.onboardingTitle3, s.onboardingBody3)
     )
 
+    val bgTop = MaterialTheme.colorScheme.background
+    val bgMid = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(listOf(Navy950, Navy800.copy(alpha = 0.4f), Navy950))
+                Brush.verticalGradient(listOf(bgTop, bgMid, bgTop))
             )
             .padding(24.dp),
         contentAlignment = Alignment.Center

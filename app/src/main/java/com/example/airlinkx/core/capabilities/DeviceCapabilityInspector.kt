@@ -29,9 +29,12 @@ class DeviceCapabilityInspector(private val context: Context) {
 
     fun inspect(): DeviceCapabilitiesReport {
         val pm = context.packageManager
-        val harmonyInfo = readSystemProperty("ro.build.version.magic")
-            ?: readSystemProperty("hw_sc.build.platform.version")
-            ?: readSystemProperty("ro.huawei.build.display.id")
+        val harmonyInfo = listOfNotNull(
+            readSystemProperty("hw_sc.build.platform.version")?.let { "HarmonyOS $it" },
+            readSystemProperty("ro.build.version.magic")?.let { "MagicOS $it" },
+            readSystemProperty("ro.build.version.emui")?.takeIf { it.isNotBlank() },
+            readSystemProperty("ro.huawei.build.display.id")
+        ).distinct().joinToString(" • ").ifBlank { null }
 
         var frontCamAvailable = false
         val resolutions = mutableListOf<String>()
@@ -258,7 +261,31 @@ class DeviceCapabilityInspector(private val context: Context) {
                 detailAr = "بروتوكول هواوي الاحتكاري مغلق على نظام التشغيل؛ يقدّم AirLink X تجربة مشابهة عبر بروتوكوله المشفر المستقل."
             ),
             buildVoiceCapabilityItem(),
-            buildBatteryOptimizationCapabilityItem()
+            buildBatteryOptimizationCapabilityItem(),
+            buildPlatformServicesCapabilityItem()
+        )
+    }
+
+    private fun buildPlatformServicesCapabilityItem(): CapabilityItem {
+        val hasGms = isPackageInstalled("com.google.android.gms")
+        val hasHms = isPackageInstalled("com.huawei.hwid") || isPackageInstalled("com.huawei.hms")
+        val manufacturerIsHuawei = Build.MANUFACTURER.contains("huawei", ignoreCase = true) ||
+            Build.BRAND.contains("huawei", ignoreCase = true)
+        return CapabilityItem(
+            key = "gms_hms_fallback",
+            titleEn = if (manufacturerIsHuawei) "Huawei HarmonyOS / GMS Fallback Mode" else "Android Platform Services (GMS/HMS)",
+            titleAr = if (manufacturerIsHuawei) "توافق Huawei HarmonyOS والعمل دون خدمات جوجل" else "خدمات النظام الأساسية",
+            level = if (hasGms) CapabilityLevel.SUPPORTED else CapabilityLevel.PARTIALLY_SUPPORTED,
+            detailEn = when {
+                hasGms -> "Google Mobile Services available alongside independent AirLink X transports & MediaPipe."
+                hasHms || manufacturerIsHuawei -> "GMS absent (HMS/HarmonyOS environment detected). AirVision, LINO local NLU, AES-256 LAN/Browser Transfer, and on-device/typing fallbacks operate independently."
+                else -> "GMS unavailable. Core AirLink X local NLU, MediaPipe Vision, and LAN/Browser Transfer work offline without Google Play Services."
+            },
+            detailAr = when {
+                hasGms -> "خدمات جوجل متاحة بالإضافة إلى بروتوكولات AirLink X المستقلة."
+                hasHms || manufacturerIsHuawei -> "بيئة هواوي/HMS بدون خدمات جوجل: تعمل الرؤية الهوائية وLINO المحلي والنقل الشبكي بشكل مستقل تماماً."
+                else -> "خدمات جوجل غير متاحة؛ يعمل الفهم الصوتي المحلي وتتبع اليد والنقل الشبكي باستقلالية تامة."
+            }
         )
     }
 
@@ -338,6 +365,13 @@ class DeviceCapabilityInspector(private val context: Context) {
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
         return enabled.contains(context.packageName, ignoreCase = true)
+    }
+
+    fun isPackageInstalled(packageName: String): Boolean {
+        return runCatching {
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        }.getOrDefault(false)
     }
 
     private fun readSystemProperty(key: String): String? {

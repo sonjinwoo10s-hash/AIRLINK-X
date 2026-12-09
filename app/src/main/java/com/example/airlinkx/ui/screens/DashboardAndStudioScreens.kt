@@ -30,39 +30,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -76,8 +67,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -90,10 +83,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -175,50 +168,58 @@ fun DashboardScreen(
     onPreviewVoice: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
-    val activeTransfers = transfers.count { it.status == TransferStatus.TRANSFERRING || it.status == TransferStatus.QUEUED }
+    val context = LocalContext.current
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val camPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        cameraGranted = granted
+        onRefreshCapabilities()
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 980.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.widthIn(max = 760.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Hero Banner
-            GlassCard(accentBorder = true) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(s.appBrand, style = MaterialTheme.typography.displaySmall, color = Cyan400)
-                        Text(s.tagline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "${capabilities.deviceManufacturer} ${capabilities.deviceModel} • Android ${capabilities.androidVersion} (API ${capabilities.apiLevel})" +
-                                (capabilities.harmonyOsInfo?.let { " • $it" } ?: ""),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Sky400
-                        )
-                    }
-                    OutlinedButton(onClick = onToggleLanguage, modifier = Modifier.testTag("dashboard_lang_toggle")) {
-                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (prefs.language == AppLanguage.ENGLISH) "العربية" else "EN")
-                    }
+            // Clean App Header (Identity + Language Toggle)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.appBrand, style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = s.tagline,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(onClick = onToggleLanguage, modifier = Modifier.testTag("dashboard_lang_toggle")) {
+                    Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (prefs.language == AppLanguage.ENGLISH) "العربية" else "EN")
                 }
             }
 
-            // Central LINO Voice Assistant Card
+            // Central LINO Experience: Clean "START LINO" before activation -> Active session controls after activation
             LinoAssistantHeroCard(
                 prefs = prefs,
                 linoState = linoState,
-                recentVoiceCommands = recentVoiceCommands,
+                visionDiagnostics = visionDiagnostics,
+                cameraPermissionGranted = cameraGranted,
+                onRequestCameraPermission = { camPermLauncher.launch(Manifest.permission.CAMERA) },
                 onTalkToLino = onTalkToLino,
                 onToggleBackground = onToggleLinoBackground,
                 onPause = onPauseLino,
@@ -228,10 +229,13 @@ fun DashboardScreen(
                 onResolveConfirm = onResolveLinoConfirm,
                 onRefreshMicPerm = onRefreshCapabilities,
                 onSelectVoiceStyle = onSelectVoiceStyle,
-                onPreviewVoice = onPreviewVoice
+                onPreviewVoice = onPreviewVoice,
+                onCustomizeGestures = { onNavigate("gesture_config") },
+                onOpenPermissions = { onNavigate("permissions") },
+                onOpenStudio = { onNavigate("studio") }
             )
 
-            // Pending Smart Routine Confirmation Card
+            // Pending Smart Routine Confirmation Card (only surfaced when awaiting explicit user approval)
             pendingRoutine?.let { routine ->
                 GlassCard(accentBorder = true) {
                     SectionHeader(
@@ -254,186 +258,15 @@ fun DashboardScreen(
                 }
             }
 
-            // Huawei Mode Banner + Compatibility Honesty
-            GlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.PanTool, contentDescription = null, tint = Cyan400)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = activeProfile?.name ?: s.huaweiModeBanner,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Cyan400
-                        )
-                        Text(s.huaweiBoundaryNote, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    OutlinedButton(onClick = { onNavigate("profiles") }, modifier = Modifier.testTag("dash_profiles_btn")) {
-                        Text(s.profilesTitle)
-                    }
-                }
-            }
-
-            // Model Download Alert if Missing
-            if (modelState is HandLandmarkerModelManager.ModelState.Missing || modelState is HandLandmarkerModelManager.ModelState.Error) {
-                GlassCard {
-                    SectionHeader(title = s.modelMissingTitle, subtitle = s.modelMissingDesc, icon = Icons.Default.CloudDownload)
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onDownloadModel,
-                        colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
-                        modifier = Modifier.testTag("dash_download_model_btn")
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(s.downloadModel, fontWeight = FontWeight.Bold)
-                    }
-                }
-            } else if (modelState is HandLandmarkerModelManager.ModelState.Downloading) {
-                GlassCard {
-                    Text("Downloading Hand Landmarker model...", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(progress = { modelState.progress }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-
-            // Status Grid
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                maxItemsInEachRow = 2
+            // Non-intrusive Hand Model status notice when not Ready
+            if (modelState !is HandLandmarkerModelManager.ModelState.Ready &&
+                modelState !is HandLandmarkerModelManager.ModelState.Checking
             ) {
-                GlassCard(modifier = Modifier.weight(1f).widthIn(min = 260.dp)) {
-                    SectionHeader(
-                        title = s.airVisionStatus,
-                        icon = Icons.Default.Visibility,
-                        trailing = {
-                            StatusPill(
-                                label = if (visionDiagnostics.isCameraActive) s.cameraActive else s.cameraStandby,
-                                active = visionDiagnostics.isCameraActive,
-                                activeColor = Emerald400,
-                                inactiveColor = Amber400
-                            )
-                        }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "${s.gestureStatus}: ${s.gestureLabel(visionDiagnostics.currentGesture)}",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Text(
-                        text = "${s.fpsLabel}: ${"%.1f".format(visionDiagnostics.fps)} • ${s.latencyLabel}: ${visionDiagnostics.latencyMs}ms",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                GlassCard(modifier = Modifier.weight(1f).widthIn(min = 260.dp)) {
-                    SectionHeader(
-                        title = s.connectionStatus,
-                        icon = Icons.Default.Devices,
-                        trailing = {
-                            StatusPill(
-                                label = if (selectedPeer != null || browserServerRunning) "Ready" else "Standby",
-                                active = selectedPeer != null || browserServerRunning,
-                                activeColor = Cyan400,
-                                inactiveColor = Amber400
-                            )
-                        }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = selectedPeer?.let { "${it.displayName} (${it.hostAddress})" } ?: "No target peer selected",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Text(
-                        text = "${s.transferActivity}: $activeTransfers active • ${transfers.size} total",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Quick Controls (Unified Device + Navigation Tiles)
-            GlassCard {
-                SectionHeader(title = s.quickControls, icon = Icons.Default.Bolt)
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    QuickTileButton("Vol +", Icons.Default.VolumeUp, "quick_vol_up") { onQuickVolume(true) }
-                    QuickTileButton("Vol -", Icons.Default.VolumeDown, "quick_vol_down") { onQuickVolume(false) }
-                    QuickTileButton("Play/Pause", Icons.Default.PlayArrow, "quick_media_toggle") { onQuickMediaToggle() }
-                    QuickTileButton(s.captureScreenshot, Icons.Default.Screenshot, "quick_capture_now") { onQuickScreenshot() }
-                    QuickTileButton("Wi-Fi Panel", Icons.Default.Wifi, "quick_wifi") { onQuickWifiPanel() }
-                    QuickTileButton("Camera", Icons.Default.CameraAlt, "quick_device_cam") { onQuickCamera() }
-                    QuickTileButton("Lock", Icons.Default.Lock, "quick_lock") { onQuickLock() }
-                }
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickTileButton(s.studioTitle, Icons.Default.CameraAlt, "quick_studio") { onNavigate("studio") }
-                    QuickTileButton(s.gestureConfigTitle, Icons.Default.Tune, "quick_config") { onNavigate("gesture_config") }
-                    QuickTileButton(s.airControlTitle, Icons.Default.Gesture, "quick_control") { onNavigate("air_control") }
-                    QuickTileButton(s.screenshotWorkspaceTitle, Icons.Default.Screenshot, "quick_screen") { onNavigate("screen") }
-                    QuickTileButton(s.fileManagerTitle, Icons.Default.SwapHoriz, "quick_files") { onNavigate("files") }
-                    QuickTileButton("${s.routinesTitle} (${smartRoutines.count { it.enabled }})", Icons.Default.AutoAwesome, "quick_routines") { onNavigate("routines") }
-                    QuickTileButton(s.qrPairingTitle, Icons.Default.QrCode2, "quick_qr") { onNavigate("qr_pairing") }
-                    QuickTileButton(s.browserReceiverTitle, Icons.Default.Devices, "quick_browser") { onNavigate("browser_receiver") }
-                    QuickTileButton(s.privacyCenterTitle, Icons.Default.PrivacyTip, "quick_privacy") { onNavigate("privacy") }
-                    QuickTileButton(s.diagnosticsTitle, Icons.Default.Memory, "quick_diag") { onNavigate("diagnostics") }
-                    QuickTileButton(s.permissionsTitle, Icons.Default.Security, "quick_perms") { onNavigate("permissions") }
-                    QuickTileButton(s.settingsTitle, Icons.Default.Settings, "quick_settings") { onNavigate("settings") }
-                    QuickTileButton(s.historyTitle, Icons.Default.History, "quick_history") { onNavigate("history") }
-                }
-            }
-
-            // Recent Actions + Hardware Readiness
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                maxItemsInEachRow = 2
-            ) {
-                GlassCard(modifier = Modifier.weight(1f).widthIn(min = 260.dp)) {
-                    SectionHeader(title = s.recentActions, icon = Icons.Default.History)
-                    Spacer(Modifier.height(8.dp))
-                    if (actionLogs.isEmpty()) {
-                        Text(s.noItemsYet, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        actionLogs.take(5).forEach { log ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("${log.gesture} → ${log.action}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                StatusPill(label = if (log.succeeded) "OK" else "Fail", active = log.succeeded)
-                            }
-                        }
-                    }
-                }
-
-                GlassCard(modifier = Modifier.weight(1f).widthIn(min = 260.dp)) {
-                    SectionHeader(title = s.deviceCapabilities, icon = Icons.Default.Memory)
-                    Spacer(Modifier.height(8.dp))
-                    capabilities.items.take(5).forEach { cap ->
-                        val title = if (prefs.language == AppLanguage.ARABIC) cap.titleAr else cap.titleEn
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            StatusPill(
-                                label = s.capabilityLevelLabel(cap.level),
-                                active = cap.level == CapabilityLevel.SUPPORTED,
-                                activeColor = Emerald400,
-                                inactiveColor = if (cap.level == CapabilityLevel.PARTIALLY_SUPPORTED) Amber400 else Rose400
-                            )
-                        }
-                    }
-                }
+                HandModelStatusCard(
+                    modelState = modelState,
+                    downloadButtonTag = "dash_download_model_btn",
+                    onDownloadModel = onDownloadModel
+                )
             }
         }
     }
@@ -444,7 +277,9 @@ fun DashboardScreen(
 private fun LinoAssistantHeroCard(
     prefs: UserPreferencesState,
     linoState: LinoUiState,
-    recentVoiceCommands: List<VoiceCommandEntity>,
+    visionDiagnostics: VisionDiagnostics,
+    cameraPermissionGranted: Boolean,
+    onRequestCameraPermission: () -> Unit,
     onTalkToLino: () -> Unit,
     onToggleBackground: (Boolean) -> Unit,
     onPause: () -> Unit,
@@ -454,11 +289,16 @@ private fun LinoAssistantHeroCard(
     onResolveConfirm: (Boolean) -> Unit,
     onRefreshMicPerm: () -> Unit,
     onSelectVoiceStyle: (LinoVoiceStyle) -> Unit = {},
-    onPreviewVoice: () -> Unit = {}
+    onPreviewVoice: () -> Unit = {},
+    onCustomizeGestures: () -> Unit = {},
+    onOpenPermissions: () -> Unit = {},
+    onOpenStudio: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     var commandText by remember { mutableStateOf("") }
-    var pendingMode by remember { mutableStateOf("talk") }
+    var showTypeFallbackBeforeStart by remember { mutableStateOf(false) }
+    var showVoiceDialog by remember { mutableStateOf(false) }
+    var pendingMode by remember { mutableStateOf("bg") }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -468,6 +308,13 @@ private fun LinoAssistantHeroCard(
             if (pendingMode == "bg") onToggleBackground(true) else onTalkToLino()
         }
     }
+
+    val isSessionActivated = linoState.backgroundEnabled ||
+        linoState.state != LinoState.STANDBY ||
+        linoState.lastTranscript.isNotBlank() ||
+        linoState.lastResponse.isNotBlank() ||
+        linoState.pendingConfirmation != null ||
+        linoState.lastError != null
 
     val isActiveListening = linoState.state == LinoState.WAKE_LISTENING ||
         linoState.state == LinoState.COMMAND_LISTENING ||
@@ -481,212 +328,493 @@ private fun LinoAssistantHeroCard(
         else -> Sky400
     }
 
-    GlassCard(accentBorder = isActiveListening || linoState.pendingConfirmation != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("dash_lino_card")) {
-            SectionHeader(
-                title = s.linoTitle,
-                subtitle = s.linoSubtitle,
-                icon = Icons.Default.GraphicEq,
-                trailing = {
-                    StatusPill(
-                        label = s.linoStateLabel(linoState.state),
-                        active = isActiveListening,
-                        activeColor = statusColor,
-                        inactiveColor = statusColor
-                    )
+    GlassCard(accentBorder = isSessionActivated) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = if (!isSessionActivated) Alignment.CenterHorizontally else Alignment.Start,
+            modifier = Modifier.fillMaxWidth().testTag("dash_lino_card")
+        ) {
+            if (!isSessionActivated) {
+                // BEFORE ACTIVATION: Focused, uncluttered central START LINO focal point
+                val primaryAccent = MaterialTheme.colorScheme.primary
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(primaryAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(primaryAccent.copy(alpha = 0.24f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.GraphicEq,
+                            contentDescription = s.linoTitle,
+                            tint = primaryAccent,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
                 }
-            )
 
-            // Animated Voice Waveform Visualizer
-            LinoWaveformBar(
-                rms = linoState.audioLevelRms,
-                state = linoState.state
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 Text(
-                    text = "${s.linoWakeWordLabel}: \"${prefs.linoWakeWord}\" / \"لينو\" • ${if (linoState.onDeviceRecognizerAvailable) "On-Device Speech" else "System/Text"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Sky400,
-                    modifier = Modifier.weight(1f)
+                    text = s.linoTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
                 )
-                if (linoState.micInUseByOtherApp) {
-                    StatusPill(label = "Mic Busy", active = false, inactiveColor = Amber400)
-                }
-            }
+                Text(
+                    text = s.linoSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
 
-            // Interactive Voice Control Buttons
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
                 Button(
                     onClick = {
                         if (!linoState.micPermissionGranted) {
-                            pendingMode = "talk"
+                            pendingMode = "bg"
                             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
-                            onTalkToLino()
+                            onToggleBackground(true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
-                    modifier = Modifier.testTag("dash_lino_talk_btn")
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .height(58.dp)
+                        .testTag("dash_start_lino_btn")
                 ) {
-                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.linoTalkNow, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = s.startLinoBtn,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
-                if (!linoState.backgroundEnabled) {
+                // Discreet secondary triggers without crowding the home screen
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     OutlinedButton(
                         onClick = {
                             if (!linoState.micPermissionGranted) {
-                                pendingMode = "bg"
+                                pendingMode = "talk"
                                 micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {
-                                onToggleBackground(true)
+                                onTalkToLino()
                             }
                         },
-                        modifier = Modifier.testTag("dash_lino_bg_btn")
+                        modifier = Modifier.testTag("dash_lino_talk_btn")
                     ) {
-                        Text(s.linoEnable)
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.linoTalkNow)
                     }
-                } else {
-                    if (linoState.isPaused) {
-                        OutlinedButton(onClick = onResume, modifier = Modifier.testTag("dash_lino_resume_btn")) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(s.resume)
-                        }
-                    } else {
-                        OutlinedButton(onClick = onPause, modifier = Modifier.testTag("dash_lino_pause_btn")) {
-                            Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(s.pause)
-                        }
-                    }
-                    OutlinedButton(onClick = onDisable, modifier = Modifier.testTag("dash_lino_disable_btn")) {
-                        Icon(Icons.Default.MicOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(s.linoDisable)
+                    OutlinedButton(
+                        onClick = { showTypeFallbackBeforeStart = !showTypeFallbackBeforeStart },
+                        modifier = Modifier.testTag("dash_toggle_type_btn")
+                    ) {
+                        Text(s.linoSendCommand)
                     }
                 }
-            }
 
-            // Sensitive Confirmation Prompt Card
-            linoState.pendingConfirmation?.let { pending ->
-                val prompt = if (prefs.language == AppLanguage.ARABIC) pending.promptAr else pending.promptEn
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Amber400.copy(alpha = 0.14f))
-                        .padding(12.dp)
-                        .testTag("dash_lino_confirm_card"),
+                if (showTypeFallbackBeforeStart) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = commandText,
+                            onValueChange = { commandText = it },
+                            placeholder = { Text(s.linoCommandHint, maxLines = 1) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("dash_lino_input")
+                        )
+                        Button(
+                            onClick = {
+                                if (commandText.isNotBlank()) {
+                                    onSubmitCommand(commandText)
+                                    commandText = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                            modifier = Modifier.height(52.dp).testTag("dash_lino_send_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s.linoSendCommand, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            } else {
+                // AFTER ACTIVATION: Honest runtime telemetry, readiness pills, & active session controls
+                SectionHeader(
+                    title = s.linoTitle,
+                    subtitle = "${s.linoWakeWordLabel}: \"${prefs.linoWakeWord}\" / \"لينو\" • ${s.voiceStyleLabel(prefs.linoVoiceStyle)}",
+                    icon = Icons.Default.GraphicEq,
+                    trailing = {
+                        StatusPill(
+                            label = s.linoStateLabel(linoState.state),
+                            active = isActiveListening,
+                            activeColor = statusColor,
+                            inactiveColor = statusColor
+                        )
+                    }
+                )
+
+                LinoWaveformBar(rms = linoState.audioLevelRms, state = linoState.state)
+
+                // Compact live Camera / Mic / Required Permissions readiness row
+                val allCorePermsReady = cameraPermissionGranted && linoState.micPermissionGranted
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(s.linoConfirmTitle, style = MaterialTheme.typography.titleSmall, color = Amber400)
-                    Text(prompt, style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { onResolveConfirm(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Navy950),
-                            modifier = Modifier.testTag("dash_lino_confirm_yes")
-                        ) { Text(s.approve, fontWeight = FontWeight.Bold) }
-                        OutlinedButton(
-                            onClick = { onResolveConfirm(false) },
-                            modifier = Modifier.testTag("dash_lino_confirm_no")
-                        ) { Text(s.cancel) }
-                    }
-                }
-            }
-
-            // Quick Voice Persona Selector & Preview
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                LinoVoiceStyle.entries.forEach { style ->
                     FilterChip(
-                        selected = prefs.linoVoiceStyle == style,
-                        onClick = { onSelectVoiceStyle(style) },
-                        label = { Text(s.voiceStyleLabel(style), style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.testTag("dash_voice_style_${style.name}")
+                        selected = cameraPermissionGranted && visionDiagnostics.isCameraActive,
+                        onClick = {
+                            if (!cameraPermissionGranted) onRequestCameraPermission() else onOpenStudio()
+                        },
+                        leadingIcon = {
+                            Icon(
+                                if (cameraPermissionGranted) Icons.Default.CameraAlt else Icons.Default.Warning,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = when {
+                                    !cameraPermissionGranted -> "${s.permCameraTitle}: ${s.denied}"
+                                    visionDiagnostics.isCameraActive -> "${s.permCameraTitle}: ${s.cameraActive}"
+                                    else -> "${s.permCameraTitle}: ${s.granted}"
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("dash_status_camera")
                     )
-                }
-                OutlinedButton(
-                    onClick = onPreviewVoice,
-                    modifier = Modifier.testTag("dash_voice_preview_btn")
-                ) {
-                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(s.previewVoice, style = MaterialTheme.typography.labelSmall)
-                }
-            }
 
-            // Transcript & Response Feedback
-            if (linoState.lastTranscript.isNotBlank() || linoState.lastResponse.isNotBlank() || linoState.lastError != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
-                        .padding(10.dp)
-                        .testTag("dash_lino_response"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (linoState.lastTranscript.isNotBlank()) {
-                        Text("\"${linoState.lastTranscript}\"", style = MaterialTheme.typography.labelLarge, color = Cyan400)
-                    }
-                    if (linoState.lastResponse.isNotBlank()) {
-                        Text(linoState.lastResponse, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (linoState.lastError != null) {
-                        Text(linoState.lastError, style = MaterialTheme.typography.labelSmall, color = Rose400)
+                    FilterChip(
+                        selected = linoState.micPermissionGranted,
+                        onClick = {
+                            if (!linoState.micPermissionGranted) {
+                                pendingMode = "talk"
+                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                if (linoState.micPermissionGranted) Icons.Default.Mic else Icons.Default.MicOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "${s.permMicTitle.substringBefore(" ")}: ${if (linoState.micPermissionGranted) s.granted else s.denied}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("dash_status_mic")
+                    )
+
+                    FilterChip(
+                        selected = allCorePermsReady,
+                        onClick = onOpenPermissions,
+                        leadingIcon = {
+                            Icon(
+                                if (allCorePermsReady) Icons.Default.CheckCircle else Icons.Default.Security,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (allCorePermsReady) s.granted else s.permissionsTitle,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("dash_status_permissions")
+                    )
+
+                    if (linoState.micInUseByOtherApp) {
+                        StatusPill(label = "Mic Busy", active = false, inactiveColor = Amber400)
                     }
                 }
-            }
 
-            // Text Command Fallback & Bilingual Command Input Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = commandText,
-                    onValueChange = { commandText = it },
-                    placeholder = { Text(s.linoCommandHint, maxLines = 1) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f).testTag("dash_lino_input")
-                )
-                Button(
-                    onClick = {
-                        if (commandText.isNotBlank()) {
-                            onSubmitCommand(commandText)
-                            commandText = ""
+                // Focused Active Session Controls: Talk Once, Pause/Resume, Stop, Change Voice, Customize Gestures
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (!linoState.micPermissionGranted) {
+                                pendingMode = "talk"
+                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                onTalkToLino()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                        modifier = Modifier.testTag("dash_lino_talk_btn")
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.linoTalkNow, fontWeight = FontWeight.Bold)
+                    }
+
+                    if (linoState.backgroundEnabled) {
+                        if (linoState.isPaused) {
+                            OutlinedButton(onClick = onResume, modifier = Modifier.testTag("dash_lino_resume_btn")) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(s.resume)
+                            }
+                        } else {
+                            OutlinedButton(onClick = onPause, modifier = Modifier.testTag("dash_lino_pause_btn")) {
+                                Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(s.pause)
+                            }
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
-                    modifier = Modifier.height(52.dp).testTag("dash_lino_send_btn")
+                        OutlinedButton(onClick = onDisable, modifier = Modifier.testTag("dash_lino_disable_btn")) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.linoDisable)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                if (!linoState.micPermissionGranted) {
+                                    pendingMode = "bg"
+                                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    onToggleBackground(true)
+                                }
+                            },
+                            modifier = Modifier.testTag("dash_lino_bg_btn")
+                        ) {
+                            Text(s.startLinoBtn)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showVoiceDialog = true },
+                        modifier = Modifier.testTag("dash_change_voice_btn")
+                    ) {
+                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.changeVoiceBtn)
+                    }
+
+                    OutlinedButton(
+                        onClick = onCustomizeGestures,
+                        modifier = Modifier.testTag("dash_customize_gestures_btn")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.customizeGesturesBtn)
+                    }
+                }
+
+                // Sensitive Confirmation Prompt Card
+                linoState.pendingConfirmation?.let { pending ->
+                    val prompt = if (prefs.language == AppLanguage.ARABIC) pending.promptAr else pending.promptEn
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Amber400.copy(alpha = 0.14f))
+                            .padding(12.dp)
+                            .testTag("dash_lino_confirm_card"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(s.linoConfirmTitle, style = MaterialTheme.typography.titleSmall, color = Amber400)
+                        Text(prompt, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { onResolveConfirm(true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Navy950),
+                                modifier = Modifier.testTag("dash_lino_confirm_yes")
+                            ) { Text(s.approve, fontWeight = FontWeight.Bold) }
+                            OutlinedButton(
+                                onClick = { onResolveConfirm(false) },
+                                modifier = Modifier.testTag("dash_lino_confirm_no")
+                            ) { Text(s.cancel) }
+                        }
+                    }
+                }
+
+                // Transcript & Response Feedback
+                if (linoState.lastTranscript.isNotBlank() || linoState.lastResponse.isNotBlank() || linoState.lastError != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                            .padding(10.dp)
+                            .testTag("dash_lino_response"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (linoState.lastTranscript.isNotBlank()) {
+                            Text("\"${linoState.lastTranscript}\"", style = MaterialTheme.typography.labelLarge, color = Cyan400)
+                        }
+                        if (linoState.lastResponse.isNotBlank()) {
+                            Text(linoState.lastResponse, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (linoState.lastError != null) {
+                            Text(linoState.lastError, style = MaterialTheme.typography.labelSmall, color = Rose400)
+                        }
+                    }
+                }
+
+                // Command Input Bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s.linoSendCommand, modifier = Modifier.size(18.dp))
+                    OutlinedTextField(
+                        value = commandText,
+                        onValueChange = { commandText = it },
+                        placeholder = { Text(s.linoCommandHint, maxLines = 1) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("dash_lino_input")
+                    )
+                    Button(
+                        onClick = {
+                            if (commandText.isNotBlank()) {
+                                onSubmitCommand(commandText)
+                                commandText = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                        modifier = Modifier.height(52.dp).testTag("dash_lino_send_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s.linoSendCommand, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Text(s.linoPrivacyNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    if (showVoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showVoiceDialog = false },
+            title = { Text(s.linoVoiceStyleSetting) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LinoVoiceStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = prefs.linoVoiceStyle == style,
+                                onClick = { onSelectVoiceStyle(style) },
+                                label = { Text(s.voiceStyleLabel(style)) },
+                                modifier = Modifier.testTag("dash_voice_style_${style.name}")
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onPreviewVoice,
+                        modifier = Modifier.fillMaxWidth().testTag("dash_voice_preview_btn")
+                    ) {
+                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.previewVoice)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVoiceDialog = false }) { Text(s.save) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HandModelStatusCard(
+    modelState: HandLandmarkerModelManager.ModelState,
+    downloadButtonTag: String,
+    onDownloadModel: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    when (modelState) {
+        is HandLandmarkerModelManager.ModelState.Downloading -> {
+            GlassCard(accentBorder = true) {
+                Text(s.modelDownloadingTitle, style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(progress = { modelState.progress }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                val pct = (modelState.progress * 100f).toInt().coerceIn(0, 100)
+                val bytesLabel = if (modelState.totalBytes > 0L) {
+                    "${formatBytes(modelState.bytesRead)} / ${formatBytes(modelState.totalBytes)} ($pct%)"
+                } else {
+                    "${formatBytes(modelState.bytesRead)} ($pct%)"
+                }
+                Text(bytesLabel, style = MaterialTheme.typography.labelSmall, color = Sky400)
+            }
+        }
+        is HandLandmarkerModelManager.ModelState.Verifying -> {
+            GlassCard(accentBorder = true) {
+                Text(s.modelVerifyingTitle, style = MaterialTheme.typography.titleMedium, color = Cyan400)
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Text(modelState.stage, style = MaterialTheme.typography.labelSmall, color = Sky400)
+            }
+        }
+        is HandLandmarkerModelManager.ModelState.Error -> {
+            GlassCard(accentBorder = true) {
+                SectionHeader(
+                    title = s.modelFailedTitle,
+                    subtitle = modelState.message,
+                    icon = Icons.Default.ErrorOutline,
+                    trailing = {
+                        StatusPill(label = modelState.reason.name, active = false, inactiveColor = Rose400)
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onDownloadModel,
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                    modifier = Modifier.testTag(downloadButtonTag)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(s.retry, fontWeight = FontWeight.Bold)
                 }
             }
-
-            if (recentVoiceCommands.isNotEmpty()) {
-                Text(
-                    text = recentVoiceCommands.take(2).joinToString(" • ") { "${it.intent} (${if (it.succeeded) "OK" else "Prompt"})" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(s.linoPrivacyNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        is HandLandmarkerModelManager.ModelState.Missing -> {
+            GlassCard {
+                SectionHeader(title = s.modelMissingTitle, subtitle = s.modelMissingDesc, icon = Icons.Default.CloudDownload)
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onDownloadModel,
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
+                    modifier = Modifier.testTag(downloadButtonTag)
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(s.downloadModel, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        else -> Unit
     }
 }
 
@@ -710,13 +838,14 @@ private fun LinoWaveformBar(rms: Float, state: LinoState) {
         0f
     }
 
+    val idleColor = MaterialTheme.colorScheme.outline
     val activeColor = when (state) {
         LinoState.COMMAND_LISTENING -> Emerald400
         LinoState.SPEAKING -> Sky400
         LinoState.WAKE_LISTENING -> Cyan400
         LinoState.AWAITING_CONFIRMATION -> Amber400
         LinoState.ERROR -> Rose400
-        else -> Navy850.copy(alpha = 0.9f)
+        else -> idleColor
     }
 
     Canvas(
@@ -752,28 +881,6 @@ private fun LinoWaveformBar(rms: Float, state: LinoState) {
                 cornerRadius = CornerRadius(spacing / 2f, spacing / 2f)
             )
         }
-    }
-}
-
-@Composable
-private fun QuickTileButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -831,6 +938,12 @@ fun LiveGestureStudioScreen(
         }
     }
 
+    LaunchedEffect(modelState) {
+        if (modelState is HandLandmarkerModelManager.ModelState.Ready) {
+            visionEngine.reinitializeOnWorker()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -853,19 +966,21 @@ fun LiveGestureStudioScreen(
                 }
             )
 
-            if (modelState !is HandLandmarkerModelManager.ModelState.Ready) {
-                GlassCard(accentBorder = true) {
-                    Text(s.modelMissingTitle, style = MaterialTheme.typography.titleMedium, color = Amber400)
-                    Spacer(Modifier.height(4.dp))
-                    Text(s.modelMissingDesc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onDownloadModel,
-                        colors = ButtonDefaults.buttonColors(containerColor = Cyan400, contentColor = Navy950),
-                        modifier = Modifier.testTag("studio_download_model_btn")
-                    ) {
-                        Text(s.downloadModel, fontWeight = FontWeight.Bold)
-                    }
+            if (modelState !is HandLandmarkerModelManager.ModelState.Ready &&
+                modelState !is HandLandmarkerModelManager.ModelState.Checking
+            ) {
+                HandModelStatusCard(
+                    modelState = modelState,
+                    downloadButtonTag = "studio_download_model_btn",
+                    onDownloadModel = onDownloadModel
+                )
+            } else if (diagnostics.modelError != null) {
+                GlassCard(accentBorder = true, modifier = Modifier.testTag("studio_init_error_card")) {
+                    SectionHeader(
+                        title = s.modelFailedTitle,
+                        subtitle = diagnostics.modelError,
+                        icon = Icons.Default.ErrorOutline
+                    )
                 }
             }
 

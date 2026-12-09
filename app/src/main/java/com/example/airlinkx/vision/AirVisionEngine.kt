@@ -104,39 +104,98 @@ class AirVisionEngine(
             return true
         }
         synchronized(initLock) {
-            if (handLandmarker != null) return true
-            val state = modelManager.refreshStatus()
-            if (state !is HandLandmarkerModelManager.ModelState.Ready) {
+            if (handLandmarker != null) {
+                _diagnostics.value = _diagnostics.value.copy(modelReady = true, modelError = null)
+                return true
+            }
+            val currentState = modelManager.state.value
+            if (currentState is HandLandmarkerModelManager.ModelState.Downloading ||
+                currentState is HandLandmarkerModelManager.ModelState.Verifying
+            ) {
                 _diagnostics.value = _diagnostics.value.copy(
                     modelReady = false,
-                    modelError = "Model hand_landmarker.task not installed"
+                    modelDownloading = true,
+                    modelError = null
                 )
                 return false
             }
-            return runCatching {
-                val buffer = modelManager.loadModelByteBuffer()
-                    ?: error("Unable to map hand_landmarker.task")
-                val baseOptions = BaseOptions.builder()
-                    .setModelAssetBuffer(buffer)
-                    .build()
-                val options = HandLandmarker.HandLandmarkerOptions.builder()
-                    .setBaseOptions(baseOptions)
-                    .setRunningMode(RunningMode.VIDEO)
-                    .setNumHands(2)
-                    .setMinHandDetectionConfidence(0.55f)
-                    .setMinHandPresenceConfidence(0.55f)
-                    .setMinTrackingConfidence(0.55f)
-                    .build()
-                handLandmarker = HandLandmarker.createFromOptions(context, options)
-                _diagnostics.value = _diagnostics.value.copy(modelReady = true, modelError = null)
-                true
-            }.getOrElse { err ->
+
+            val state = modelManager.refreshStatus()
+            if (state !is HandLandmarkerModelManager.ModelState.Ready) {
+                val msg = when (state) {
+                    is HandLandmarkerModelManager.ModelState.Error -> state.message
+                    else -> "Model hand_landmarker.task not installed"
+                }
                 _diagnostics.value = _diagnostics.value.copy(
                     modelReady = false,
-                    modelError = err.message ?: "HandLandmarker initialization failed"
+                    modelDownloading = false,
+                    modelError = msg
+                )
+                return false
+            }
+
+            return try {
+                val created = createHandLandmarkerFromState(state)
+                handLandmarker = created
+                _diagnostics.value = _diagnostics.value.copy(
+                    modelReady = true,
+                    modelDownloading = false,
+                    modelError = null
+                )
+                true
+            } catch (t: Throwable) {
+                val initErr = "Model initialization failure: ${t.message ?: t.javaClass.simpleName}"
+                _diagnostics.value = _diagnostics.value.copy(
+                    modelReady = false,
+                    modelDownloading = false,
+                    modelError = initErr
                 )
                 false
             }
+        }
+    }
+
+    private fun createHandLandmarkerFromState(
+        state: HandLandmarkerModelManager.ModelState.Ready
+    ): HandLandmarker {
+        fun buildOptions(baseOptions: BaseOptions): HandLandmarker.HandLandmarkerOptions =
+            HandLandmarker.HandLandmarkerOptions.builder()
+                .setBaseOptions(baseOptions)
+                .setRunningMode(RunningMode.VIDEO)
+                .setNumHands(2)
+                .setMinHandDetectionConfidence(0.55f)
+                .setMinHandPresenceConfidence(0.55f)
+                .setMinTrackingConfidence(0.55f)
+                .build()
+
+        if (state.source.startsWith("assets/")) {
+            val baseOptions = BaseOptions.builder()
+                .setModelAssetPath(HandLandmarkerModelManager.MODEL_FILE_NAME)
+                .build()
+            return HandLandmarker.createFromOptions(context, buildOptions(baseOptions))
+        }
+
+        modelManager.openModelFileDescriptor()?.use { pfd ->
+            val baseOptions = BaseOptions.builder()
+                .setModelAssetFileDescriptor(pfd.fd)
+                .build()
+            return HandLandmarker.createFromOptions(context, buildOptions(baseOptions))
+        }
+
+        val buffer = modelManager.loadModelByteBuffer()
+            ?: error("Unable to open or map hand_landmarker.task")
+        val baseOptions = BaseOptions.builder()
+            .setModelAssetBuffer(buffer)
+            .build()
+        return HandLandmarker.createFromOptions(context, buildOptions(baseOptions))
+    }
+
+    fun reinitializeOnWorker() {
+        val exec = synchronized(initLock) { cameraExecutor }
+        if (exec != null && !exec.isShutdown) {
+            exec.execute { initializeLandmarkerIfReady() }
+        } else {
+            initializeLandmarkerIfReady()
         }
     }
 
@@ -223,6 +282,14 @@ class AirVisionEngine(
         if (!_diagnostics.value.isCameraActive) {
             recycleFrameBuffers()
             _latestFrame.value = null
+        }
+    }
+
+    fun resetLandmarker() {
+        synchronized(initLock) {
+            runCatching { handLandmarker?.close() }
+            handLandmarker = null
+            _diagnostics.value = _diagnostics.value.copy(modelReady = false, modelError = null)
         }
     }
 
